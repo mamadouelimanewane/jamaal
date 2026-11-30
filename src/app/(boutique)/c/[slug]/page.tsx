@@ -224,6 +224,7 @@ export default async function ConsultantShopPage({ params, searchParams }: Props
             <h1 className="sh-display mt-4 text-[clamp(40px,7vw,80px)] leading-[1]">{c.name}</h1>
             <p className="sh-display mt-4 text-xl italic sm:text-2xl">{tagline}</p>
             <div className="mt-8 flex flex-wrap justify-center gap-3">
+              <Link href={`${site}/collections${ref}`} className="sh-btn sh-btn-primary"><LayoutGrid size={18} aria-hidden="true" /> {t("Tout le catalogue")}</Link>
               {waButton(t("Échanger avec {v0}", { v0: first }))}
               <Link href={`${site}/parfum-adn${ref}`} className="sh-btn sh-btn-light">{t("Trouver mon parfum")}</Link>
             </div>
@@ -241,6 +242,7 @@ export default async function ConsultantShopPage({ params, searchParams }: Props
             {c.bio || `${c.shopName ? t("{v0}, boutique JAMAAL à {v1}.", { v0: c.shopName, v1: c.city }) : t("Conseiller·e JAMAAL à {v0}.", { v0: c.city })} ${t("Dites-moi ce que vous aimez porter : je vous guide vers le parfum qui vous ressemble, et je vous le fais livrer.")}`}
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
+            <Link href={`${site}/collections${ref}`} className="sh-btn sh-btn-primary"><LayoutGrid size={18} aria-hidden="true" /> {t("Tout le catalogue")}</Link>
             {waButton(t("Échanger avec {v0}", { v0: first }))}
             <Link href={`${site}/parfum-adn${ref}`} className="sh-btn sh-btn-ghost">{t("Trouver mon parfum en 1 minute")}</Link>
           </div>
