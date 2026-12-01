@@ -15,6 +15,7 @@ import { notifyOrderUpdate } from "@/lib/whatsapp/order-notify";
 import { trackEvent } from "@/lib/analytics";
 import { statusChangeError } from "@/lib/orders/payment-rules";
 import { safeReverse } from "@/lib/goods-credit";
+import { refundCancelledOrderToAvoir } from "@/lib/customer-wallet";
 
 function later(task: () => Promise<unknown>) {
   try {
@@ -62,10 +63,33 @@ function refresh(id: string) {
 export class OrderStatusError extends Error {}
 
 export async function setOrderStatus(id: string, status: OrderStatus): Promise<void> {
-  const before = await prisma.order.findUnique({ where: { id }, select: { status: true, paymentMethod: true, paymentStatus: true, depositPaidAt: true, installmentsPaid: true } });
+  const before = await prisma.order.findUnique({ where: { id }, select: { status: true, paymentMethod: true, paymentStatus: true, depositPaidAt: true, installmentsPaid: true, isReservation: true } });
+  if (before?.status === status) {
+    // Reprendre le crédit si une annulation précédente s'est arrêtée après le changement de statut.
+    if (status === "ANNULEE") {
+      if (before.isReservation) {
+        const { cancelReservation } = await import("@/lib/orders/reservation-cancel");
+        await cancelReservation(id, { byCustomer: false });
+      } else {
+        await refundCancelledOrderToAvoir(id);
+      }
+    }
+    return;
+  }
   // « Non payée », « En attente » et « Confirmée » suivent le paiement (lib/orders/payment-rules).
   const refused = before ? statusChangeError(before, status) : null;
   if (refused) throw new OrderStatusError(refused);
+
+  // Une réservation suit son parcours d'annulation dédié (règles de pénalité et avoir client).
+  if (status === "ANNULEE" && before?.isReservation) {
+    const { cancelReservation } = await import("@/lib/orders/reservation-cancel");
+    const result = await cancelReservation(id, { byCustomer: false });
+    if (!result.ok) throw new OrderStatusError(result.error);
+    notifyOrderUpdate(id, status);
+    refresh(id);
+    return;
+  }
+
   await prisma.order.update({ where: { id }, data: { status } });
   if (before && status === "LIVREE" && before.status !== status && before.paymentMethod === "A_LA_LIVRAISON" && before.paymentStatus !== "PAYE") {
     await trackEvent({ name: "payment_confirmed", orderId: id, path: "/commande" });
@@ -73,6 +97,7 @@ export async function setOrderStatus(id: string, status: OrderStatus): Promise<v
   if (before && before.status !== status) await prisma.orderStatusHistory.create({ data: { orderId: id, status } }).catch(() => {});
   if (status === "LIVREE") await notifyConsultantOfDelivery(id);
   await onOrderStatusChanged(id, status);
+  if (status === "ANNULEE") await refundCancelledOrderToAvoir(id);
   if (status !== "EN_ATTENTE" && status !== "NON_PAYEE" && before?.status !== status) notifyOrderUpdate(id, status);
   refresh(id);
 }

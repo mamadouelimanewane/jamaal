@@ -244,7 +244,6 @@ export default async function ConsultantShopPage({ params, searchParams }: Props
           <div className="mt-8 flex flex-wrap justify-center gap-3">
             <Link href={`${site}/collections${ref}`} className="sh-btn sh-btn-primary"><LayoutGrid size={18} aria-hidden="true" /> {t("Tout le catalogue")}</Link>
             {waButton(t("Échanger avec {v0}", { v0: first }))}
-            <Link href={`${site}/parfum-adn${ref}`} className="sh-btn sh-btn-ghost">{t("Trouver mon parfum en 1 minute")}</Link>
           </div>
           <div className="sh-line sh-muted mx-auto mt-10 flex max-w-[44rem] flex-wrap justify-center gap-x-6 gap-y-2 border-t pt-6 text-sm">
             <span>{t(c.title)} JAMAAL</span>

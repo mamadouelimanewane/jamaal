@@ -64,7 +64,7 @@ export default async function GoodsCreditPage({ params }: { params: Promise<{ id
         </section>
       )}
 
-      {c.status === "EN_COURS" && <GoodsCreditActions creditId={c.id} balance={c.balance} />}
+      {c.status === "EN_COURS" && <GoodsCreditActions creditId={c.id} balance={c.balance} items={items} />}
 
       <section className="rounded-2xl border border-line bg-white">
         <h2 className="border-b border-line p-5 font-semibold text-navy">Historique ({c.deductions.length})</h2>
@@ -77,7 +77,7 @@ export default async function GoodsCreditPage({ params }: { params: Promise<{ id
               {c.deductions.map((d) => (
                 <tr key={d.id} className="border-t border-line">
                   <td className="px-4 py-2 text-navy/75">{dt(d.createdAt)}</td>
-                  <td className="px-3 py-2">{ENTRY_LABELS[d.kind] ?? d.kind}{d.note && d.kind !== "VENTE" ? <span className="block text-xs text-navy/60">{d.note}</span> : null}</td>
+                  <td className="px-3 py-2">{ENTRY_LABELS[d.kind] ?? d.kind}{d.note && (d.kind !== "VENTE" || d.note.startsWith("Vente manuelle")) ? <span className="block text-xs text-navy/60">{d.note}</span> : null}</td>
                   <td className="px-3 py-2">{d.orderId ? <Link href={`/admin/commandes/${d.orderId}`} className="font-mono text-xs text-navy underline">{d.orderId.slice(-8).toUpperCase()}</Link> : "—"}</td>
                   <td className={`px-3 py-2 text-right font-semibold tabular-nums ${d.amount < 0 ? "text-red-700" : "text-emerald-800"}`}>{d.amount < 0 ? "+" : "−"}{formatPrice(Math.abs(d.amount))}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatPrice(d.balanceAfter)}</td>

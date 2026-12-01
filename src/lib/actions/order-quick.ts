@@ -47,8 +47,15 @@ export async function quickCancelOrder(id: string): Promise<R> {
   await setOrderStatus(id, "ANNULEE");
   await logActivity(session, `Commande annulée ${ref(id)}`, "Order", id);
   refresh(id);
-  const paid = o.paymentStatus === "PAYE" || o.installmentsPaid > 0 || !!o.depositPaidAt;
-  return { ok: true, message: paid ? "Annulée · déjà payée : remboursement à faire (Comptabilité › Trésorerie)" : "Annulée" };
+  const updated = await prisma.order.findUnique({ where: { id }, select: { refundChannel: true, avoirRefunded: true } });
+  return {
+    ok: true,
+    message: updated?.refundChannel === "AVOIR"
+      ? `Annulée · ${updated.avoirRefunded.toLocaleString("fr-FR")} F ajoutés à l'avoir du client.`
+      : o.paymentStatus === "PAYE" || o.installmentsPaid > 0 || !!o.depositPaidAt
+        ? "Annulée · remboursement à vérifier (client sans numéro ou somme non encaissée par JAMAAL)."
+        : "Annulée",
+  };
 }
 
 /**

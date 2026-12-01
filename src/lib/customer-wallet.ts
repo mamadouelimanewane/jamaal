@@ -11,8 +11,10 @@ import { prisma } from "./prisma";
 import { walletBalance, type Owner } from "./wallet";
 import { formatPrice } from "./currency";
 import { upsertCustomerFromOrder } from "./customers";
-import { sendWhatsApp } from "./whatsapp";
+import { notifyTeamWhatsApp, sendWhatsApp } from "./whatsapp";
 import { getSiteUrl } from "./site-url";
+import { cashReceived } from "./accounting/posting";
+import { COLLECT_REF_PREFIX } from "./special-terms";
 
 type Tx = Prisma.TransactionClient;
 
@@ -123,4 +125,49 @@ export async function restoreAvoirForCancelledOrder(orderId: string): Promise<nu
 export async function avoirUsedForOrder(orderId: string): Promise<number> {
   const a = await prisma.walletTransaction.aggregate({ _sum: { amount: true }, where: { orderId, ownerType: "CUSTOMER", kind: "PAIEMENT", status: "VALIDE" } });
   return Math.max(0, -(a._sum.amount ?? 0));
+}
+
+/**
+ * Annulation d'une commande classique : rend au client, dans son avoir, l'argent réellement encaissé.
+ * Le sourceId stable rend l'opération idempotente ; refundedAt permet aux autres écrans comptables de
+ * distinguer un remboursement déjà crédité d'un remboursement encore à traiter.
+ */
+export async function refundCancelledOrderToAvoir(orderId: string): Promise<number> {
+  const order = await prisma.order.findUnique({ where: { id: orderId } });
+  if (!order || order.status !== "ANNULEE" || order.isReservation || order.refundedAt) return 0;
+
+  // Les ventes encaissées par le revendeur sont suivies comme paiement WALLET, mais le client a bien payé.
+  const received = order.paymentRef?.startsWith(COLLECT_REF_PREFIX) && order.paymentStatus === "PAYE"
+    ? order.total
+    : cashReceived({ ...order, cancelledAt: null });
+  // Les avoirs déjà rendus lors d'un remplacement ne doivent pas être recrédités.
+  const amount = Math.max(0, Math.round(received - order.avoirRefunded));
+
+  // Une commande payée au moyen de l'avoir client rend aussi cet avoir au même client.
+  await restoreAvoirForCancelledOrder(orderId);
+  if (amount <= 0) return 0;
+
+  const customer = await customerOfOrder(orderId);
+  if (!customer) {
+    await notifyTeamWhatsApp(`⚠️ Commande ${orderId.slice(-8).toUpperCase()} annulée : ${formatPrice(amount)} à créditer à la main, le client n'a pas de numéro pour son avoir.`);
+    return 0;
+  }
+
+  const short = orderId.slice(-8).toUpperCase();
+  await creditAvoir({
+    customerId: customer.id,
+    amount,
+    orderId,
+    sourceId: `commande-annul:${orderId}`,
+    note: `Commande ${short} annulée`,
+    reason: `votre commande ${short} a été annulée.`,
+  });
+
+  // Mettre à jour la trace une seule fois. Si la requête échoue après le crédit, un nouvel appel
+  // retrouvera le mouvement par sourceId et pourra terminer cette mise à jour sans recréditer.
+  await prisma.order.updateMany({
+    where: { id: orderId, status: "ANNULEE", refundedAt: null },
+    data: { refundedAt: new Date(), refundChannel: "AVOIR", avoirRefunded: { increment: amount } },
+  });
+  return amount;
 }

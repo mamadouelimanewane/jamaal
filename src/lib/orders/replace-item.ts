@@ -24,6 +24,7 @@ import { walletBalance } from "@/lib/wallet";
 import { COLLECT_REF_PREFIX } from "@/lib/special-terms";
 import { sendWhatsApp, notifyTeamWhatsApp } from "@/lib/whatsapp";
 import { getSiteUrl } from "@/lib/site-url";
+import { reconcileGoodsCreditForOrder } from "@/lib/goods-credit";
 
 export type ReplaceActor = { role: "CLIENT" | "REVENDEUR" | "ADMIN"; name?: string | null; consultantId?: string | null };
 export type Settlement = "AUCUN" | "COMPLEMENT" | "AVOIR" | "WALLET";
@@ -204,6 +205,9 @@ async function doReplace({ orderId, itemId, productId, volumeLabel, actor }: { o
       },
     });
   });
+
+  // Recalculer la dette marchandises sur les produits effectivement laissés dans la commande.
+  await reconcileGoodsCreditForOrder(orderId).catch((e) => console.error("[crédit marchandises] correction produit", orderId, e));
 
   // Différence rendue dans l'avoir du client.
   if (avoir > 0) {

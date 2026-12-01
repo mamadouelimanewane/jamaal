@@ -27,10 +27,28 @@ export function paidOnReservation(o: { depositPaidAt: Date | null; depositAmount
 export async function cancelReservation(orderId: string, opts: { byCustomer: boolean; userId?: string | null }): Promise<CancelReservationResult> {
   const order = await prisma.order.findUnique({
     where: { id: orderId },
-    select: { id: true, isReservation: true, reservationStatus: true, status: true, depositPaidAt: true, depositAmount: true, paymentStatus: true, total: true, createdAt: true, customerName: true, customerPhone: true, consultantId: true, items: { select: { productName: true, volumeLabel: true } } },
+    select: { id: true, isReservation: true, reservationStatus: true, status: true, depositPaidAt: true, depositAmount: true, paymentStatus: true, total: true, createdAt: true, customerName: true, customerPhone: true, consultantId: true, refundChannel: true, refundPenalty: true, avoirRefunded: true, items: { select: { productName: true, volumeLabel: true } } },
   });
   if (!order || !order.isReservation) return { ok: false, error: "Réservation introuvable." };
-  if (order.status === "ANNULEE" || order.reservationStatus === "ANNULEE") return { ok: false, error: "Cette réservation est déjà annulée." };
+  if (order.status === "ANNULEE" || order.reservationStatus === "ANNULEE") {
+    // Reprendre le crédit si la première annulation a marqué la commande mais s'est interrompue avant l'avoir.
+    if (order.refundChannel === "AVOIR" && order.avoirRefunded > 0) {
+      const customer = await customerOfOrder(orderId);
+      if (customer) {
+        const short = orderId.slice(-8).toUpperCase();
+        const product = order.items[0] ? `${order.items[0].productName} (${order.items[0].volumeLabel})` : "produit";
+        await creditAvoir({
+          customerId: customer.id,
+          amount: order.avoirRefunded,
+          orderId,
+          sourceId: `resa-annul:${orderId}`,
+          note: `Réservation ${short} annulée${order.refundPenalty ? ` (pénalité ${formatPrice(order.refundPenalty)})` : ""}`,
+          reason: `votre réservation ${short} (${product}) a été annulée par JAMAAL.`,
+        });
+      }
+    }
+    return { ok: false, error: "Cette réservation est déjà annulée." };
+  }
   if (order.reservationStatus === "SOLDEE" || order.status === "EXPEDIEE" || order.status === "LIVREE") return { ok: false, error: "Le produit vous a déjà été remis ou expédié : contactez JAMAAL sur WhatsApp." };
 
   const settings = await getReservationSettings();

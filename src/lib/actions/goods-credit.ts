@@ -84,6 +84,37 @@ export async function repayGoodsCredit(_prev: GoodsCreditState, fd: FormData): P
   return { ok: true, message: `Versement enregistré. Reste dû : ${formatPrice(r.after)}.` };
 }
 
+/** Défalcation manuelle d'articles vendus ou remis, depuis la fiche admin du crédit. */
+export async function deductGoodsCreditManually(_prev: GoodsCreditState, fd: FormData): Promise<GoodsCreditState> {
+  const session = await requireAdmin("revendeurs");
+  const id = String(fd.get("creditId") ?? "");
+  const itemIndex = Math.floor(Number(fd.get("itemIndex")));
+  const quantity = Math.floor(Number(fd.get("quantity")));
+  const note = String(fd.get("note") ?? "").trim().slice(0, 200);
+  if (!Number.isInteger(itemIndex) || itemIndex < 0 || !Number.isInteger(quantity) || quantity <= 0) return { ok: false, error: "Choisissez un produit et une quantité valide." };
+  const result = await prisma.$transaction(async (tx) => {
+    const c = await tx.goodsCredit.findUnique({ where: { id }, select: { balance: true, status: true, items: true, reference: true, consultantId: true } });
+    if (!c) return { error: "Crédit introuvable." };
+    if (c.status !== "EN_COURS") return { error: "Ce crédit n'est plus en cours." };
+    const items = parseItems(c.items);
+    const item = items[itemIndex];
+    if (!item || quantity > item.qty) return { error: "La quantité demandée dépasse le stock restant sur ce crédit." };
+    const amount = Math.min(c.balance, item.unitPrice * quantity);
+    if (amount <= 0) return { error: "Ce crédit n'a plus de solde à défalquer." };
+    const before = c.balance;
+    const after = before - amount;
+    const next = items.map((x, i) => i === itemIndex ? { ...x, qty: x.qty - quantity } : x).filter((x) => x.qty > 0);
+    await tx.goodsCreditDeduction.create({ data: { creditId: id, kind: "VENTE", amount, balanceBefore: before, balanceAfter: after, createdById: session.user?.id ?? null, note: `Vente manuelle · ${item.name} ×${quantity}${note ? ` · ${note}` : ""}` } });
+    await tx.goodsCredit.update({ where: { id }, data: { balance: after, repaid: { increment: amount }, items: next as import("@prisma/client").Prisma.InputJsonValue, ...(after === 0 ? { status: "SOLDE", closedAt: new Date() } : {}) } });
+    return { reference: c.reference, consultantId: c.consultantId, amount, after, productName: item.name };
+  });
+  if ("error" in result) return { ok: false, error: result.error };
+  await logActivity(session, `Défalqué manuellement ${result.productName} ×${quantity} (${formatPrice(result.amount)}) sur ${result.reference}`, "GoodsCredit", id);
+  await notifyResellerOfCredit(result.consultantId, "Crédit marchandises mis à jour", `${quantity} × ${result.productName} : ${formatPrice(result.amount)} défalqués de ${result.reference}. Reste dû : ${formatPrice(result.after)}.`);
+  refresh(id);
+  return { ok: true, message: `${quantity} article(s) défalqué(s) · ${formatPrice(result.amount)} retirés du solde.` };
+}
+
 /** Annulation d'un crédit (marchandises rendues, erreur de saisie). */
 export async function cancelGoodsCredit(_prev: GoodsCreditState, fd: FormData): Promise<GoodsCreditState> {
   const session = await requireAdmin("revendeurs");

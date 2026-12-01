@@ -44,6 +44,35 @@ function lineMatches(items: CreditItem[], line: OrderForCredit["items"][number])
 }
 type CreditForAlloc = { id: string; balance: number; items: CreditItem[] };
 
+function consumedForSale(items: CreditItem[], orderItems: OrderForCredit["items"], amount: number): CreditItem[] {
+  let left = Math.max(0, amount);
+  const used: CreditItem[] = [];
+  for (const creditItem of items) {
+    if (left <= 0 || !creditItem.productId || creditItem.qty <= 0) continue;
+    for (const line of orderItems) {
+      if (left <= 0 || !lineMatches([creditItem], line) || line.price <= 0) continue;
+      const qty = Math.min(creditItem.qty - used.filter((x) => x.productId === creditItem.productId && normFormat(x.format) === normFormat(creditItem.format)).reduce((s, x) => s + x.qty, 0), Math.ceil(left / line.price));
+      if (qty <= 0) continue;
+      const take = Math.min(left, qty * line.price);
+      const previous = used.find((x) => x.productId === creditItem.productId && normFormat(x.format) === normFormat(creditItem.format));
+      if (previous) previous.qty += qty;
+      else used.push({ ...creditItem, qty });
+      left = Math.max(0, left - take);
+    }
+  }
+  return used;
+}
+
+function applyItemQuantities(items: CreditItem[], changes: CreditItem[], direction: 1 | -1): CreditItem[] {
+  const next = items.map((x) => ({ ...x }));
+  for (const change of changes) {
+    const i = next.findIndex((x) => (x.productId ?? null) === (change.productId ?? null) && normFormat(x.format) === normFormat(change.format));
+    if (i < 0 && direction > 0) next.push({ ...change });
+    else if (i >= 0) next[i] = { ...next[i], qty: Math.max(0, next[i].qty + direction * change.qty) };
+  }
+  return next.filter((x) => x.qty > 0);
+}
+
 /** Montant de la vente (hors livraison). */
 export const saleAmount = (o: OrderForCredit) => Math.max(0, o.total - (o.deliveryFee ?? 0));
 
@@ -58,7 +87,9 @@ export function allocateSale(order: OrderForCredit, credits: CreditForAlloc[]): 
     if (left <= 0) break;
     if (c.balance <= 0) continue;
     const listed = c.items.some((i) => i.productId);
-    const eligible = listed ? Math.min(left, order.items.filter((l) => lineMatches(c.items, l)).reduce((s, l) => s + l.price * l.quantity, 0)) : left;
+    const eligible = listed
+      ? Math.min(left, c.items.reduce((sum, creditItem) => sum + order.items.filter((l) => lineMatches([creditItem], l)).reduce((v, l) => v + l.price * Math.min(l.quantity, creditItem.qty), 0), 0))
+      : left;
     const take = Math.min(c.balance, eligible);
     if (take > 0) {
       out.push({ creditId: c.id, amount: take });
@@ -108,9 +139,20 @@ export async function deductFromGoodsCreditForOrder(orderId: string) {
   });
   if (!order?.consultantId || !countsForCredit(order)) return [];
   const consultantId = order.consultantId;
-  const done = await prisma.goodsCreditDeduction.findMany({ where: { orderId, kind: "VENTE" }, select: { creditId: true } });
+  const events = await prisma.goodsCreditDeduction.findMany({ where: { orderId, kind: { in: ["VENTE", "ANNULATION_VENTE"] } }, orderBy: { createdAt: "asc" }, select: { id: true, creditId: true, kind: true, note: true } });
+  const reversed = new Set(events.filter((e) => e.kind === "ANNULATION_VENTE" && e.note?.startsWith("annulation:")).map((e) => e.note!.slice("annulation:".length)));
+  const legacyReversals = new Map<string, number>();
+  for (const e of events) if (e.kind === "ANNULATION_VENTE" && !e.note?.startsWith("annulation:")) legacyReversals.set(e.creditId, (legacyReversals.get(e.creditId) ?? 0) + 1);
+  const saleCounts = new Map<string, number>();
+  const activeCreditIds = new Set<string>();
+  for (const e of events) {
+    if (e.kind !== "VENTE") continue;
+    const count = saleCounts.get(e.creditId) ?? 0;
+    saleCounts.set(e.creditId, count + 1);
+    if (!reversed.has(e.id) && count >= (legacyReversals.get(e.creditId) ?? 0)) activeCreditIds.add(e.creditId);
+  }
   const credits = await prisma.goodsCredit.findMany({
-    where: { consultantId, status: "EN_COURS", balance: { gt: 0 }, id: { notIn: done.map((d) => d.creditId) } },
+    where: { consultantId, status: "EN_COURS", balance: { gt: 0 }, id: { notIn: [...activeCreditIds] } },
     orderBy: { createdAt: "asc" },
     select: { id: true, balance: true, items: true, reference: true },
   });
@@ -120,12 +162,15 @@ export async function deductFromGoodsCreditForOrder(orderId: string) {
   for (const p of plan) {
     try {
       const r = await prisma.$transaction(async (tx) => {
-        const c = await tx.goodsCredit.findUnique({ where: { id: p.creditId }, select: { balance: true, status: true, reference: true } });
+        const c = await tx.goodsCredit.findUnique({ where: { id: p.creditId }, select: { balance: true, status: true, reference: true, items: true } });
         if (!c || c.status !== "EN_COURS" || c.balance <= 0) return null;
         const amount = Math.min(p.amount, c.balance);
         const after = c.balance - amount;
-        await tx.goodsCreditDeduction.create({ data: { creditId: p.creditId, kind: "VENTE", orderId, amount, balanceBefore: c.balance, balanceAfter: after, note: `Commande ${orderId.slice(-8).toUpperCase()}` } });
-        await tx.goodsCredit.update({ where: { id: p.creditId }, data: { balance: after, repaid: { increment: amount }, ...(after === 0 ? { status: "SOLDE", closedAt: new Date() } : {}) } });
+        const items = parseItems(c.items);
+        const consumed = consumedForSale(items, order.items, amount);
+        const remainingItems = applyItemQuantities(items, consumed, -1);
+        await tx.goodsCreditDeduction.create({ data: { creditId: p.creditId, kind: "VENTE", orderId, amount, balanceBefore: c.balance, balanceAfter: after, note: `auto-sale:${JSON.stringify(consumed)}` } });
+        await tx.goodsCredit.update({ where: { id: p.creditId }, data: { balance: after, repaid: { increment: amount }, items: remainingItems as Prisma.InputJsonValue, ...(after === 0 ? { status: "SOLDE", closedAt: new Date() } : {}) } });
         return { reference: c.reference, amount, balanceAfter: after };
       });
       if (r) applied.push(r);
@@ -149,22 +194,41 @@ export async function deductFromGoodsCreditForOrder(orderId: string) {
 
 /** Vente annulée : les montants défalqués reviennent sur les crédits concernés. */
 export async function reverseGoodsCreditForOrder(orderId: string) {
-  const sales = await prisma.goodsCreditDeduction.findMany({ where: { orderId, kind: "VENTE" } });
+  const sales = await prisma.goodsCreditDeduction.findMany({ where: { orderId, kind: "VENTE" }, orderBy: { createdAt: "asc" } });
   if (!sales.length) return 0;
-  const reversed = new Set((await prisma.goodsCreditDeduction.findMany({ where: { orderId, kind: "ANNULATION_VENTE" }, select: { creditId: true } })).map((r) => r.creditId));
+  const reversals = await prisma.goodsCreditDeduction.findMany({ where: { orderId, kind: "ANNULATION_VENTE" }, orderBy: { createdAt: "asc" }, select: { creditId: true, note: true } });
+  const reversed = new Set(reversals.filter((r) => r.note?.startsWith("annulation:")).map((r) => r.note!.slice("annulation:".length)));
+  const legacyCount = new Map<string, number>();
+  for (const r of reversals) if (!r.note?.startsWith("annulation:")) legacyCount.set(r.creditId, (legacyCount.get(r.creditId) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  const active = sales.filter((s) => {
+    const n = seen.get(s.creditId) ?? 0;
+    seen.set(s.creditId, n + 1);
+    return !reversed.has(s.id) && n >= (legacyCount.get(s.creditId) ?? 0);
+  });
   let total = 0;
-  for (const s of sales) {
-    if (reversed.has(s.creditId)) continue;
+  for (const s of active) {
     await prisma.$transaction(async (tx) => {
-      const c = await tx.goodsCredit.findUnique({ where: { id: s.creditId }, select: { balance: true, status: true } });
+      const c = await tx.goodsCredit.findUnique({ where: { id: s.creditId }, select: { balance: true, status: true, items: true } });
       if (!c) return;
       const after = c.balance + s.amount;
-      await tx.goodsCreditDeduction.create({ data: { creditId: s.creditId, kind: "ANNULATION_VENTE", orderId, amount: -s.amount, balanceBefore: c.balance, balanceAfter: after, note: `Commande ${orderId.slice(-8).toUpperCase()} annulée` } });
-      await tx.goodsCredit.update({ where: { id: s.creditId }, data: { balance: after, repaid: { decrement: s.amount }, ...(c.status === "SOLDE" ? { status: "EN_COURS", closedAt: null } : {}) } });
+      let restore: CreditItem[] = [];
+      if (s.note?.startsWith("auto-sale:")) {
+        try { restore = parseItems(JSON.parse(s.note.slice("auto-sale:".length))); } catch { restore = []; }
+      }
+      const items = applyItemQuantities(parseItems(c.items), restore, 1);
+      await tx.goodsCreditDeduction.create({ data: { creditId: s.creditId, kind: "ANNULATION_VENTE", orderId, amount: -s.amount, balanceBefore: c.balance, balanceAfter: after, note: `annulation:${s.id}` } });
+      await tx.goodsCredit.update({ where: { id: s.creditId }, data: { balance: after, repaid: { decrement: s.amount }, items: items as Prisma.InputJsonValue, ...(c.status === "SOLDE" ? { status: "EN_COURS", closedAt: null } : {}) } });
     });
     total += s.amount;
   }
   return total;
+}
+
+/** Après correction d'un produit, annule l'ancienne répartition puis recalcule la vente corrigée. */
+export async function reconcileGoodsCreditForOrder(orderId: string) {
+  await reverseGoodsCreditForOrder(orderId);
+  return deductFromGoodsCreditForOrder(orderId);
 }
 
 /** Défalcation sans jamais bloquer un paiement ou une annulation. */
