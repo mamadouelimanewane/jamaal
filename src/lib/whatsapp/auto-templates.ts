@@ -174,3 +174,92 @@ export function resolveAutoTemplate(opts: {
     templateVars: [firstName, extractOrderRef(text), summary, url],
   };
 }
+
+export interface MetaApprovedTemplate {
+  id: string;
+  title: string;
+  templateName: string;
+  language: string;
+  category: string;
+  text: string;
+  rawBody?: string;
+  isMetaApproved: true;
+  paramCount?: number;
+  exampleParams?: string[];
+}
+
+/**
+ * Résout le modèle Meta à envoyer hors fenêtre 24 h (pur, testé).
+ * - Préfère toujours une correspondance exacte dans les modèles approuvés synchronisés.
+ * - Ne remplace JAMAIS un modèle explicitement demandé (ex. `jamaal_suivi_commande`) par un autre
+ *   modèle sans rapport ni par `hello_world` (en_US) si la synchro est vide/indisponible.
+ */
+export function resolveKwingoTemplateSelection(opts: {
+  requestedName?: string;
+  requestedLanguage?: string;
+  isWindowOpen: boolean;
+  approvedList: MetaApprovedTemplate[];
+}): {
+  wantsTemplate: boolean;
+  templateName?: string;
+  language: string;
+  matchedTemplate: MetaApprovedTemplate | null;
+} {
+  const reqName = opts.requestedName?.trim();
+  const reqLang = opts.requestedLanguage?.trim() || "fr";
+
+  if (reqName) {
+    const exactMatch =
+      opts.approvedList.find(
+        (t) =>
+          t.templateName.toLowerCase() === reqName.toLowerCase() &&
+          t.language.toLowerCase() === reqLang.toLowerCase(),
+      ) ?? opts.approvedList.find((t) => t.templateName.toLowerCase() === reqName.toLowerCase());
+
+    if (exactMatch) {
+      return {
+        wantsTemplate: true,
+        templateName: exactMatch.templateName,
+        language: exactMatch.language,
+        matchedTemplate: exactMatch,
+      };
+    }
+
+    if (opts.approvedList.length > 0 && opts.isWindowOpen) {
+      // Modèle absent de la liste approuvée mais fenêtre 24 h ouverte : envoi en texte libre.
+      return {
+        wantsTemplate: false,
+        templateName: reqName,
+        language: reqLang,
+        matchedTemplate: null,
+      };
+    }
+
+    // Fenêtre fermée ou synchro vide : envoyer tel quel le modèle demandé (et remonter la vraie erreur Meta si non approuvé).
+    return {
+      wantsTemplate: true,
+      templateName: reqName,
+      language: reqLang,
+      matchedTemplate: null,
+    };
+  }
+
+  // Aucun modèle demandé (ex. repli après rejet « fenêtre 24 h fermée ») : choisir un vrai modèle français approuvé.
+  const realApproved = opts.approvedList.filter((t) => t.templateName.toLowerCase() !== "hello_world");
+  const fallbackMeta = realApproved.find((t) => t.language.toLowerCase().startsWith("fr")) ?? realApproved[0] ?? null;
+  if (fallbackMeta) {
+    return {
+      wantsTemplate: true,
+      templateName: fallbackMeta.templateName,
+      language: fallbackMeta.language,
+      matchedTemplate: fallbackMeta,
+    };
+  }
+
+  return {
+    wantsTemplate: false,
+    templateName: undefined,
+    language: reqLang,
+    matchedTemplate: null,
+  };
+}

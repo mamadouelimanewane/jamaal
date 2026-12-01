@@ -15,6 +15,9 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { canonicalizePhone } from "@/lib/phone";
 import { phoneTail } from "@/lib/phone-match";
+import { resolveKwingoTemplateSelection, type MetaApprovedTemplate } from "./auto-templates";
+
+export { resolveKwingoTemplateSelection, type MetaApprovedTemplate };
 
 function encryptionKey(): Buffer {
   const secret = process.env.AUTH_SECRET || "jamaal-default-secret-key-fallback";
@@ -655,19 +658,6 @@ export async function syncLiveFromKwingo(activePhone?: string, force = false): P
  * Envoie un message WhatsApp via l'API KwingoChat (compte Jamaal Luxury) si la connexion est active.
  * Renvoie `null` si KwingoChat n'est pas connecté (pour permettre le repli sur l'envoi Meta direct / simulation).
  */
-export interface MetaApprovedTemplate {
-  id: string;
-  title: string;
-  templateName: string;
-  language: string;
-  category: string;
-  text: string;
-  rawBody?: string;
-  isMetaApproved: true;
-  paramCount?: number;
-  exampleParams?: string[];
-}
-
 let metaTemplatesCache: { expiresAt: number; data: MetaApprovedTemplate[] } | null = null;
 
 /**
@@ -770,20 +760,12 @@ export async function fetchKwingoMetaTemplates(opts: { forceRefresh?: boolean } 
     return results;
   }
 
-  // Repli uniquement si KwingoChat est hors-ligne : modèle universel Meta hello_world
-  return [
-    {
-      id: "meta:hello_world:en_US",
-      title: "hello_world · Modèle standard Meta (en_US)",
-      templateName: "hello_world",
-      language: "en_US",
-      category: "UTILITY",
-      text: "Welcome and congratulations! This message demonstrates your ability to send a WhatsApp message notification from the Cloud API.",
-      isMetaApproved: true,
-      paramCount: 0,
-      exampleParams: [],
-    },
-  ];
+  // Si la synchro KwingoChat échoue momentanément, conserver le dernier cache réel connu ;
+  // ne jamais injecter de faux modèle « hello_world » (en_US) absent du compte Meta de production.
+  if (metaTemplatesCache?.data.length) {
+    return metaTemplatesCache.data;
+  }
+  return [];
 }
 
 export async function sendViaKwingoConnection(opts: {
@@ -830,27 +812,16 @@ export async function sendViaKwingoConnection(opts: {
 
   if (wantsTemplate) {
     const approvedList = await fetchKwingoMetaTemplates().catch(() => []);
-    const exactMatch = approvedList.find(
-      (t) =>
-        t.templateName.toLowerCase() === (opts.templateName ?? "").toLowerCase() &&
-        (!opts.templateLanguage || t.language.toLowerCase() === opts.templateLanguage.toLowerCase()),
-    ) ?? approvedList.find((t) => t.templateName.toLowerCase() === (opts.templateName ?? "").toLowerCase());
-
-    if (exactMatch) {
-      matchedTemplate = exactMatch;
-      resolvedTemplateName = exactMatch.templateName;
-      resolvedLanguage = exactMatch.language;
-    } else if (isWindowOpen) {
-      // Le modèle demandé (ex: ancien fallback "jamaal_alerte") n'existe pas sur Meta,
-      // mais la fenêtre 24h est ouverte : on envoie le texte personnalisé en message libre Cloud API.
-      wantsTemplate = false;
-    } else if (approvedList.length > 0) {
-      // Fenêtre 24h fermée et modèle non trouvé : utiliser le premier modèle Meta français approuvé du compte
-      const fallbackMeta = approvedList.find((t) => t.language.startsWith("fr")) ?? approvedList[0];
-      matchedTemplate = fallbackMeta;
-      resolvedTemplateName = fallbackMeta.templateName;
-      resolvedLanguage = fallbackMeta.language;
-    }
+    const selection = resolveKwingoTemplateSelection({
+      requestedName: opts.templateName,
+      requestedLanguage: opts.templateLanguage,
+      isWindowOpen,
+      approvedList,
+    });
+    wantsTemplate = selection.wantsTemplate;
+    matchedTemplate = selection.matchedTemplate;
+    resolvedTemplateName = selection.templateName;
+    resolvedLanguage = selection.language;
   }
 
   const sanitizeMetaParam = (val: string) =>
@@ -943,10 +914,16 @@ export async function sendViaKwingoConnection(opts: {
       "";
     if (/24h|window closed|template/i.test(errText)) {
       const approvedList = await fetchKwingoMetaTemplates().catch(() => []);
-      const fallbackMeta = approvedList.find((t) => t.language.startsWith("fr")) ?? approvedList[0];
-      if (fallbackMeta) {
-        resolvedTemplateName = fallbackMeta.templateName;
-        resolvedLanguage = fallbackMeta.language;
+      const retrySelection = resolveKwingoTemplateSelection({
+        requestedName: opts.templateName,
+        requestedLanguage: opts.templateLanguage,
+        isWindowOpen: false,
+        approvedList,
+      });
+      if (retrySelection.wantsTemplate && retrySelection.templateName) {
+        matchedTemplate = retrySelection.matchedTemplate;
+        resolvedTemplateName = retrySelection.templateName;
+        resolvedLanguage = retrySelection.language;
         const retry = await postToKwingo(buildPayload(true));
         res = retry.res;
         data = retry.data;
