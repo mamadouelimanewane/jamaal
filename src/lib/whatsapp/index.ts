@@ -5,7 +5,7 @@ import { canonicalizePhone, normalizePhone } from "@/lib/phone";
 import { sendViaMeta, type RichOptions } from "./meta";
 import { sendViaTwilio } from "./twilio";
 import { getKwingoConnection, sendViaKwingoConnection } from "./kwingo-bridge";
-import { resolveAutoTemplate } from "./auto-templates";
+import { localizeAutoTemplate, resolveAutoTemplate } from "./auto-templates";
 
 /**
  * Envoi de messages WhatsApp (niveau 2). Le prestataire est choisi par WHATSAPP_PROVIDER
@@ -96,8 +96,14 @@ export async function sendWhatsApp(
           : null;
 
       const effectiveFree = opts.free !== undefined ? opts.free : windowOpen;
-      const effectiveTemplate = opts.template || autoTpl?.template || process.env.WHATSAPP_TEMPLATE_NAME || "jamaal_suivi_commande";
-      const effectiveLanguage = opts.templateLanguage || autoTpl?.templateLanguage || "fr";
+      const baseTemplate = opts.template || autoTpl?.template || process.env.WHATSAPP_TEMPLATE_NAME || "jamaal_suivi_commande";
+      const baseLanguage = opts.templateLanguage || autoTpl?.templateLanguage || "fr";
+      // Pour les campagnes explicites, respecter strictement le modèle choisi ; pour les envois auto jamaal_*, basculer en anglais si numéro gambien (+220)
+      const localized = opts.campaignId
+        ? { templateName: baseTemplate, templateLanguage: baseLanguage }
+        : localizeAutoTemplate(baseTemplate, baseLanguage, to);
+      const effectiveTemplate = localized.templateName;
+      const effectiveLanguage = localized.templateLanguage;
       const effectiveVars = opts.templateVars?.length ? opts.templateVars : autoTpl?.templateVars;
 
       // 1. Priorité à la passerelle API Cloud KwingoChat (compte Jamaal Luxury +221 71 180 09 09) si connectée

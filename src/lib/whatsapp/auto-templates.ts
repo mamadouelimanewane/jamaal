@@ -7,6 +7,7 @@ import type { WhatsAppKind } from "./index";
 export const META_AUTO_TEMPLATES = {
   SUIVI_COMMANDE: "jamaal_suivi_commande",
   PAIEMENT_ECHEANCE: "jamaal_paiement_echeance",
+  AVOIR_CLIENT: "jamaal_avoir_client",
   CARTE_CADEAU: "jamaal_carte_cadeau",
   ALERTE_CONSULTANT: "jamaal_alerte_consultant",
   ALERTE_EQUIPE: "jamaal_alerte_equipe",
@@ -15,6 +16,25 @@ export const META_AUTO_TEMPLATES = {
   DEMANDE_AVIS: "jamaal_demande_avis",
   KIT_MATIN: "jamaal_kit_matin",
 } as const;
+
+/** Bascule automatiquement un modèle jamaal_* français vers son équivalent anglais jamaal_*_en pour les numéros gambiens (+220). */
+export function localizeAutoTemplate(
+  templateName: string,
+  templateLanguage: string,
+  recipientPhone: string,
+): { templateName: string; templateLanguage: string } {
+  const digits = recipientPhone.replace(/\D/g, "");
+  const isGambian = digits.startsWith("220") && digits.length >= 10;
+  if (
+    isGambian &&
+    templateName.startsWith("jamaal_") &&
+    !templateName.endsWith("_en") &&
+    templateLanguage.toLowerCase().startsWith("fr")
+  ) {
+    return { templateName: `${templateName}_en`, templateLanguage: "en" };
+  }
+  return { templateName, templateLanguage };
+}
 
 export type AutoTemplateBinding = {
   template: string;

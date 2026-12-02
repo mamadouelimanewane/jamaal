@@ -12,6 +12,7 @@ import { walletBalance, type Owner } from "./wallet";
 import { formatPrice } from "./currency";
 import { upsertCustomerFromOrder } from "./customers";
 import { notifyTeamWhatsApp, sendWhatsApp } from "./whatsapp";
+import { META_AUTO_TEMPLATES, cleanTemplateVar } from "./whatsapp/auto-templates";
 import { getSiteUrl } from "./site-url";
 import { cashReceived } from "./accounting/posting";
 import { COLLECT_REF_PREFIX } from "./special-terms";
@@ -92,7 +93,23 @@ async function notifyAvoir(customerId: string, amount: number, reason: string) {
     `💳 ${formatPrice(amount)} ont été ajoutés à votre avoir JAMAAL. Solde : ${formatPrice(balance)}.\n` +
     `Pour l'utiliser, saisissez votre code *${code}* dans « Code promo » au panier${site ? ` (${site.replace(/\/$/, "")}/panier)` : ""}. ` +
     `Vous pouvez aussi demander à JAMAAL de vous le verser sur Wave en répondant à ce message.`;
-  await sendWhatsApp({ to: c.phone, text, kind: "client" });
+  const panierUrl = site ? `${site.replace(/\/$/, "")}/panier` : "https://www.jamaal.sn/panier";
+  await sendWhatsApp({
+    to: c.phone,
+    text,
+    kind: "client",
+    recipientName: c.name,
+    template: META_AUTO_TEMPLATES.AVOIR_CLIENT,
+    templateLanguage: "fr",
+    templateVars: [
+      cleanTemplateVar(first, 60, "Client"),
+      cleanTemplateVar(formatPrice(amount), 40),
+      cleanTemplateVar(reason, 180, "Crédit avoir JAMAAL"),
+      cleanTemplateVar(formatPrice(balance), 40),
+      code,
+      panierUrl,
+    ],
+  });
 }
 
 /** Paiement d'une commande avec l'avoir (dans la transaction de création de la commande). */
