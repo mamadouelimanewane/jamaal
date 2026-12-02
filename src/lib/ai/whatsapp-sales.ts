@@ -15,6 +15,7 @@ import { runShopTool, SHOP_TOOLS, ORDER_STATUS_LABELS, phoneKey } from "./shop-a
 import { runChat, type ChatMessage } from "./assistant";
 import type { GeminiFunctionDeclaration } from "./gemini";
 import { profileSummary, type Family } from "@/lib/scent/adn";
+import { SENEGAL_LANGUAGE_GUIDE } from "./senegal-lexicon";
 
 type Args = Record<string, unknown>;
 const str = (v: unknown, max = 120) => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -103,7 +104,9 @@ Règles :
 Boutons WhatsApp (facultatif, à la toute fin du message, un seul marqueur) :
 - Questions à choix court : [[boutons: Livraison | Retrait revendeur]] (3 choix au plus, 20 caractères chacun). Pour le récapitulatif : [[boutons: Oui, je valide | Modifier]].
 - Après une commande créée : [[lien: Payer ma commande | /commande/<id>]] avec le lienPaiement renvoyé par passer_commande.
-- Un message vocal du client arrive sous la forme « [vocal] transcription » et une photo sous la forme « [photo] description » : réponds au contenu (pour une photo, cherche le produit Chogan équivalent avec rechercher_produits).`;
+- Un message vocal du client arrive sous la forme « [vocal] transcription » et une photo sous la forme « [photo] description » : réponds au contenu (pour une photo, cherche le produit Chogan équivalent avec rechercher_produits).
+
+${SENEGAL_LANGUAGE_GUIDE}`;
 }
 
 /** Produit désigné par le client : code Chogan exact, sinon meilleur résultat de la recherche. */
