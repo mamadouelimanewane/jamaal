@@ -1,17 +1,20 @@
 "use client";
 
-import { useT, useSiteWhatsApp, usePrice } from "@/components/i18n/LocaleProvider";
+import { useLocale, useT, useSiteWhatsApp, usePrice } from "@/components/i18n/LocaleProvider";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import { Loader2, RotateCcw, SendHorizontal, ShoppingBag, Sparkles, X } from "lucide-react";
-import { askAssistantApi, type AssistantCartAction } from "@/lib/assistant-client";
+import { CreditCard, Loader2, RotateCcw, SendHorizontal, ShoppingBag, Sparkles, Undo2, X } from "lucide-react";
+import { askAssistantApi, type AssistantCartAction, type AssistantOrderInfo } from "@/lib/assistant-client";
 import type { ChatMessage } from "@/lib/ai/assistant";
-import { useCartStore } from "@/lib/cart-store";
+import { useCartStore, type CartItem } from "@/lib/cart-store";
 import { ChatMarkdown } from "@/components/ChatMarkdown";
 import { whatsappLink } from "@/lib/contact";
 
 const SUGGESTIONS = [
   "Un parfum frais pour homme",
+  "Fais-moi un panier de 30 000 FCFA",
+  "Je veux commander mon panier",
   "Un parfum comme Baccarat Rouge 540",
   "Un cadeau pour une femme qui aime la vanille",
   "Combien coûte la livraison ?",
@@ -21,13 +24,20 @@ const SUGGESTIONS = [
 
 const STORAGE_KEY = "jamaal_conseil_v1";
 const WELCOME =
-  "Bonjour et bienvenue chez JAMAAL ! Décrivez-moi ce que vous cherchez : senteur, budget, occasion, personne à qui l'offrir ou produit déjà aimé. Je peux vous conseiller, comparer des produits du catalogue, puis préparer votre panier.";
+  "Bonjour et bienvenue chez JAMAAL ! Dites-moi ce que vous cherchez (senteur, budget, occasion, personne à qui l'offrir) ou donnez-moi votre liste et votre budget : je vous conseille, je remplis votre panier, je vous donne le total exact et je passe la commande avec vous.";
 
-type AssistantUiMessage = ChatMessage & { cartActions?: AssistantCartAction[]; addedCartActions?: string[] };
+type AssistantUiMessage = ChatMessage & {
+  cartActions?: AssistantCartAction[];
+  /** Panier avant les changements de ce message (bouton « Annuler »). */
+  cartBefore?: CartItem[];
+  undone?: boolean;
+  order?: AssistantOrderInfo;
+};
 
 /** Conseillère virtuelle de la boutique : bulle flottante au-dessus du bouton WhatsApp. */
 export function ShopAssistant() {
   const tr = useT();
+  const locale = useLocale();
   const formatPrice = usePrice();
   const siteWa = useSiteWhatsApp();
   const pathname = usePathname();
@@ -49,7 +59,7 @@ export function ShopAssistant() {
   }, []);
   useEffect(() => {
     try {
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-30).map(({ role, text }) => ({ role, text }))));
+      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-30).map(({ role, text, order }) => ({ role, text, ...(order ? { order } : {}) }))));
     } catch {}
     if (open) bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, loading, open]);
@@ -73,9 +83,24 @@ export function ShopAssistant() {
     setError(null);
     setLoading(true);
     try {
-      const res = await askAssistantApi("/api/assistant/boutique", next);
-      if (res.ok) setMessages([...next, { role: "assistant", text: res.text, ...(res.cartActions?.length ? { cartActions: res.cartActions } : {}) }]);
-      else setError(res.error);
+      const cart = useCartStore.getState().items.map((i) => ({ productId: i.productId, volumeLabel: i.volumeLabel, quantity: i.quantity, name: i.name }));
+      const history = next.map(({ role, text }) => ({ role, text }));
+      const res = await askAssistantApi("/api/assistant/boutique", history, fetch, { cart, locale });
+      if (res.ok) {
+        const before = useCartStore.getState().items;
+        if (res.cartActions?.length) applyCartActions(res.cartActions);
+        // Commande passée : le panier commandé est vidé (il est dans la commande).
+        if (res.order) useCartStore.getState().clear();
+        setMessages([
+          ...next,
+          {
+            role: "assistant",
+            text: res.text,
+            ...(res.cartActions?.length && !res.order ? { cartActions: res.cartActions, cartBefore: before } : {}),
+            ...(res.order ? { order: res.order } : {}),
+          },
+        ]);
+      } else setError(res.error);
     } catch {
       setError("Connexion perdue, réessayez.");
     } finally {
@@ -88,14 +113,23 @@ export function ShopAssistant() {
     if (window.matchMedia("(max-width: 639px)").matches) setOpen(false);
   };
 
-  function addSuggestedItem(messageIndex: number, actionIndex: number, action: AssistantCartAction) {
-    useCartStore.getState().addItem(action.item, action.quantity);
-    setOpen(false);
-    const key = `${action.item.productId}|${action.item.volumeLabel}`;
-    setMessages((current) => current.map((message, index) => index !== messageIndex ? message : {
-      ...message,
-      addedCartActions: [...new Set([...(message.addedCartActions ?? []), `${actionIndex}:${key}`])],
-    }));
+  function applyCartActions(actions: AssistantCartAction[]) {
+    const store = useCartStore.getState();
+    for (const a of actions) {
+      const exists = useCartStore.getState().items.some((i) => i.productId === a.item.productId && i.volumeLabel === a.item.volumeLabel);
+      if (a.op === "remove") store.removeItem(a.item.productId, a.item.volumeLabel);
+      else if (a.op === "set" && exists) store.updateQuantity(a.item.productId, a.item.volumeLabel, a.quantity);
+      else if (!exists || a.op !== "set") store.addItem(a.item, a.quantity);
+    }
+    // Le tiroir du panier s'ouvre à chaque ajout : on le referme pour garder la conversation visible.
+    store.close();
+  }
+
+  function undoCartActions(messageIndex: number) {
+    const m = messages[messageIndex];
+    if (!m?.cartBefore) return;
+    useCartStore.getState().replaceItems(m.cartBefore);
+    setMessages((current) => current.map((x, i) => (i === messageIndex ? { ...x, undone: true } : x)));
   }
 
   // Page de connexion des revendeurs : rien par-dessus le formulaire.
@@ -128,7 +162,7 @@ export function ShopAssistant() {
             </span>
             <div className="min-w-0 flex-1">
               <p className="font-serif-display text-lg font-semibold leading-tight">{tr("Conseillère JAMAAL")}</p>
-              <p className="text-xs text-white/70">{tr("Assistante IA · parfums, commandes, livraison")}</p>
+              <p className="text-xs text-white/70">{tr("Assistante IA · conseil, panier, commande")}</p>
             </div>
             {messages.length > 0 && (
               <button
@@ -150,7 +184,7 @@ export function ShopAssistant() {
           </div>
 
           <div className="flex-1 space-y-3 overflow-y-auto bg-conseil-light/60 px-4 py-4">
-            <div className="max-w-[90%] rounded-2xl rounded-tl-sm bg-white px-4 py-3 text-sm leading-relaxed text-navy shadow-sm">{WELCOME}</div>
+            <div className="max-w-[90%] rounded-2xl rounded-tl-sm bg-white px-4 py-3 text-sm leading-relaxed text-navy shadow-sm">{tr(WELCOME)}</div>
             {!messages.length && (
               <div className="flex flex-wrap gap-2 pt-1">
                 {SUGGESTIONS.map((s) => (
@@ -178,18 +212,39 @@ export function ShopAssistant() {
                     {m.role === "user" ? m.text : <ChatMarkdown text={m.text} onNavigate={onNavigate} linkClassName="font-semibold text-conseil-dark underline underline-offset-2" />}
                   </div>
                 </div>
-                {m.role === "assistant" && m.cartActions?.map((action, actionIndex) => {
-                  const actionKey = `${actionIndex}:${action.item.productId}|${action.item.volumeLabel}`;
-                  const added = m.addedCartActions?.includes(actionKey) ?? false;
-                  return <div key={actionKey} className="ml-1 max-w-[92%] rounded-2xl border border-conseil/25 bg-white p-3 shadow-sm">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-conseil-dark">{tr("Proposition pour votre panier")}</p>
-                    <p className="mt-1 text-sm font-semibold text-navy">{action.item.name}</p>
-                    <p className="text-xs text-navy/65">{action.quantity} × {action.item.volumeLabel} · {formatPrice(action.item.price * action.quantity)}</p>
-                    <button type="button" disabled={added} onClick={() => addSuggestedItem(i, actionIndex, action)} className="mt-2 inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-full bg-navy px-3 py-2 text-xs font-semibold text-white disabled:bg-emerald-700">
-                      <ShoppingBag size={15} /> {added ? tr("Ajouté à votre panier") : tr("Ajouter au panier")}
-                    </button>
-                  </div>;
-                })}
+                {m.role === "assistant" && m.cartActions && (
+                  <div className="ml-1 max-w-[92%] rounded-2xl border border-conseil/25 bg-white p-3 shadow-sm">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-conseil-dark">{m.undone ? tr("Changements annulés") : tr("Panier mis à jour")}</p>
+                    <ul className={`mt-1 space-y-0.5 text-xs ${m.undone ? "text-navy/40 line-through" : "text-navy/75"}`}>
+                      {m.cartActions.map((a, k) => (
+                        <li key={k}>
+                          {a.op === "remove" ? `${tr("Retiré")} : ${a.item.name} (${a.item.volumeLabel})` : `${a.op === "set" ? "=" : "+"} ${a.quantity} × ${a.item.name} (${a.item.volumeLabel}) · ${formatPrice(a.item.price * a.quantity)}`}
+                        </li>
+                      ))}
+                    </ul>
+                    {!m.undone && (
+                      <div className="mt-2 flex gap-2">
+                        <Link href="/panier" onClick={onNavigate} className="inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-full bg-navy px-3 text-xs font-semibold text-white">
+                          <ShoppingBag size={14} /> {tr("Voir le panier")}
+                        </Link>
+                        <button type="button" onClick={() => undoCartActions(i)} className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full border border-line px-3 text-xs font-semibold text-navy">
+                          <Undo2 size={14} /> {tr("Annuler")}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {m.role === "assistant" && m.order && (
+                  <div className="ml-1 max-w-[92%] rounded-2xl border border-emerald-600/30 bg-emerald-50 p-3 shadow-sm">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800">{tr("Commande passée")}</p>
+                    <p className="mt-1 text-sm font-semibold text-navy">
+                      {tr("Commande n°")} {m.order.numero} · {formatPrice(m.order.total)}
+                    </p>
+                    <Link href={`/commande/${m.order.id}`} onClick={onNavigate} className="mt-2 inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-full bg-emerald-700 px-3 text-xs font-semibold text-white">
+                      <CreditCard size={15} /> {tr("Payer ma commande")}
+                    </Link>
+                  </div>
+                )}
               </div>
             ))}
             {loading && (

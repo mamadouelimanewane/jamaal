@@ -1,19 +1,22 @@
 import type { ChatMessage } from "@/lib/ai/assistant";
 import type { CartItem } from "@/lib/cart-store";
 
-export type AssistantCartAction = { item: Omit<CartItem, "quantity">; quantity: number };
-export type AssistantReply = { ok: true; text: string; cartActions?: AssistantCartAction[] } | { ok: false; error: string };
+/** Changement du panier fait par l'assistant : ajout (défaut), quantité fixée ou retrait. */
+export type AssistantCartAction = { op?: "add" | "set" | "remove"; item: Omit<CartItem, "quantity">; quantity: number };
+/** Commande passée par l'assistant pendant ce tour. */
+export type AssistantOrderInfo = { id: string; numero: string; total: number };
+export type AssistantReply = { ok: true; text: string; cartActions?: AssistantCartAction[]; order?: AssistantOrderInfo } | { ok: false; error: string };
 
 /**
  * Envoie la conversation à l'assistant (route /api/assistant/…). Un réseau mobile qui coupe
  * ou un serveur momentanément indisponible : une seconde tentative automatique, puis un
  * message clair.
  */
-export async function askAssistantApi(path: string, history: ChatMessage[], fetchImpl: typeof fetch = fetch): Promise<AssistantReply> {
+export async function askAssistantApi(path: string, history: ChatMessage[], fetchImpl: typeof fetch = fetch, extra: Record<string, unknown> = {}): Promise<AssistantReply> {
   let lastStatus = 0;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const res = await fetchImpl(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ history }) });
+      const res = await fetchImpl(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...extra, history }) });
       lastStatus = res.status;
       if (res.ok) {
         const data = (await res.json()) as AssistantReply;

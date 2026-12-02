@@ -75,3 +75,29 @@ test("boucle boutique : outil appelé puis réponse", async () => {
   assert.deepEqual(calls, ['rechercher_produits:{"requete":"frais homme"}']);
   assert.equal(seen[0].tools?.length, 3);
 });
+
+import { applyCartOp, cleanCart, SHOP_CART_TOOLS } from "../ai/shop-cart";
+
+test("panier de l'assistant : ajout, quantité fixée, retrait", () => {
+  let cart = cleanCart([{ productId: "p1", volumeLabel: "70 ml", quantity: 1 }, { productId: "p1", volumeLabel: "70 ml", quantity: 2 }, { productId: "", volumeLabel: "x", quantity: 1 }, "n'importe quoi"]);
+  assert.deepEqual(cart, [{ productId: "p1", volumeLabel: "70 ml", quantity: 3, name: undefined }]);
+  cart = applyCartOp(cart, "add", { productId: "p2", volumeLabel: "30 ml", quantity: 1 });
+  cart = applyCartOp(cart, "add", { productId: "p2", volumeLabel: "30 ml", quantity: 2 });
+  assert.equal(cart.find((l) => l.productId === "p2")?.quantity, 3);
+  cart = applyCartOp(cart, "set", { productId: "p1", volumeLabel: "70 ml", quantity: 1 });
+  assert.equal(cart.find((l) => l.productId === "p1")?.quantity, 1);
+  cart = applyCartOp(cart, "set", { productId: "p2", volumeLabel: "30 ml", quantity: 0 });
+  assert.deepEqual(cart.map((l) => l.productId), ["p1"]);
+  cart = applyCartOp(cart, "remove", { productId: "p1", volumeLabel: "70 ml", quantity: 0 });
+  assert.equal(cart.length, 0);
+});
+
+test("l'assistant du site passe commande seulement après confirmation et total exact", () => {
+  const p = shopSystemPrompt();
+  assert.match(p, /Faire le marché/);
+  assert.match(p, /voir_panier/);
+  assert.match(p, /passer_commande avec confirme=true/);
+  assert.match(p, /Ne donne jamais un total que tu as calculé toi-même/);
+  const order = SHOP_CART_TOOLS.find((t) => t.name === "passer_commande");
+  assert.ok((order?.parameters?.required as string[] | undefined)?.includes("confirme"));
+});
