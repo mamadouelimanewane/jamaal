@@ -1,25 +1,38 @@
 import Link from "next/link";
-import { ArrowRight, CheckCircle2, Download, Megaphone, MessageSquare, ShieldCheck, Sparkles, UserX } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Download, Megaphone, MessageSquare, ShieldCheck, Sparkles, UserX } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/actions/auth-guard";
 import { WHATSAPP_CONTACTS } from "@/lib/contact";
 import { whatsappConfig } from "@/lib/whatsapp";
 import { daysAgo } from "@/lib/whatsapp/diagnose";
-import { fetchKwingoMetaTemplates, getKwingoConnection } from "@/lib/whatsapp/kwingo-bridge";
+import { fetchKwingoMetaTemplatesWithStatus, getKwingoConnection } from "@/lib/whatsapp/kwingo-bridge";
 import { getCustomMessages, MESSAGE_KEYS, WA_MESSAGES } from "@/lib/whatsapp/message-templates";
 import { WhatsAppMessagesEditor } from "@/components/admin/WhatsAppMessagesEditor";
 import { WhatsAppSubNav } from "@/components/admin/WhatsAppSubNav";
+import { SyncMetaTemplatesButton } from "@/components/admin/SyncMetaTemplatesButton";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
-export default async function CentreEtModelesWhatsAppPage() {
+export default async function CentreEtModelesWhatsAppPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ sync?: string }>;
+}) {
   await requireAdmin("whatsapp", "read");
+  const sp = await searchParams;
+  const forceRefresh = sp.sync === "1";
   const kwingoContact = WHATSAPP_CONTACTS[0];
   const since7d = daysAgo(7);
 
-  const [kwingoConn, metaTemplates, totalThreads, unassignedThreads, sent7d, custom] = await Promise.all([
+  const [kwingoConn, templatesRes, totalThreads, unassignedThreads, sent7d, custom] = await Promise.all([
     getKwingoConnection(),
-    fetchKwingoMetaTemplates().catch(() => []),
+    fetchKwingoMetaTemplatesWithStatus({ forceRefresh }).catch((e) => ({
+      templates: [],
+      source: "empty" as const,
+      syncedAt: null,
+      error: e instanceof Error ? e.message : "Erreur lors de la synchronisation des modèles Meta.",
+    })),
     prisma.whatsAppThread.count({ where: { NOT: { phone: { endsWith: "711800909" } } } }).catch(() => 0),
     prisma.whatsAppThread.count({ where: { consultantId: null, NOT: { phone: { endsWith: "711800909" } } } }).catch(() => 0),
     prisma.whatsAppMessage
@@ -34,6 +47,7 @@ export default async function CentreEtModelesWhatsAppPage() {
     getCustomMessages(),
   ]);
 
+  const metaTemplates = templatesRes.templates;
   const cfg = whatsappConfig();
   const isConnected = kwingoConn.connected || cfg.active;
 
@@ -139,14 +153,54 @@ export default async function CentreEtModelesWhatsAppPage() {
               Ces modèles sont validés dans le WhatsApp Business Manager Meta de JAMAAL Luxury et sont utilisables dans la Messagerie (réponses API Cloud) ainsi que dans les Campagnes WhatsApp.
             </p>
           </div>
-          <Link
-            href="/admin/whatsapp/campagnes"
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#25D366] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1ebe5b]"
-          >
-            <Megaphone size={14} /> Nouvelle campagne avec un modèle
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <SyncMetaTemplatesButton />
+            <Link
+              href="/admin/whatsapp/campagnes"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#25D366] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1ebe5b]"
+            >
+              <Megaphone size={14} /> Nouvelle campagne avec un modèle
+            </Link>
+          </div>
         </div>
 
+        {templatesRes.error && metaTemplates.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900">
+            <span className="inline-flex items-center gap-2">
+              <AlertTriangle size={14} className="shrink-0 text-amber-700" />
+              <span>
+                Affichage de la dernière synchronisation enregistrée
+                {templatesRes.syncedAt
+                  ? ` (${new Date(templatesRes.syncedAt).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Africa/Dakar" })})`
+                  : ""}{" "}
+                — actualisation en direct indisponible : {templatesRes.error}
+              </span>
+            </span>
+          </div>
+        )}
+
+        {metaTemplates.length === 0 ? (
+          <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50/60 p-4 text-xs text-amber-950">
+            <p className="flex items-center gap-2 font-semibold text-amber-900">
+              <AlertTriangle size={15} className="shrink-0 text-amber-700" />
+              Aucun modèle approuvé Meta n&apos;a pu être récupéré depuis KwingoChat.
+            </p>
+            {templatesRes.error && (
+              <p className="mt-1.5 rounded-lg bg-white/80 px-3 py-2 font-mono text-[11px] text-amber-900">
+                Diagnostic : {templatesRes.error}
+              </p>
+            )}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <SyncMetaTemplatesButton label="Réessayer la synchronisation" />
+              <Link
+                href="/admin/whatsapp/conversations"
+                className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-white px-3.5 py-2 font-semibold text-amber-900 hover:bg-amber-50"
+              >
+                Vérifier la connexion KwingoChat →
+              </Link>
+            </div>
+          </div>
+        ) : (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           {metaTemplates.map((tpl) => (
             <div
@@ -187,6 +241,7 @@ export default async function CentreEtModelesWhatsAppPage() {
             </div>
           ))}
         </div>
+        )}
       </section>
 
       {/* SECTION 2 : Personnalisation des messages automatiques JAMAAL */}

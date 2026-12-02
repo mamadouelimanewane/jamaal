@@ -209,6 +209,138 @@ export interface MetaApprovedTemplate {
 }
 
 /**
+ * Formate le corps d'un modèle Meta en remplaçant {{1}} par {prenom}
+ * et {{2}}, {{3}}... par leurs valeurs d'exemple Meta pour un aperçu lisible.
+ */
+export function formatMetaTemplateBody(rawBody: string, examples: string[]): string {
+  return rawBody
+    .replace(/\{\{(\d+)\}\}/g, (_match, idxStr) => {
+      const idx = Number(idxStr) - 1;
+      if (idx === 0) return "{prenom}";
+      return (examples[idx] ?? "").trim() || `Info ${idx + 1}`;
+    })
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
+type RawMetaComponent = {
+  type?: string;
+  text?: string;
+  example?: { body_text?: string[][] | string[] };
+};
+
+type RawKwingoTemplate = {
+  id?: string;
+  name?: string;
+  template_name?: string;
+  templateName?: string;
+  language?: string | { code?: string };
+  category?: string;
+  status?: string;
+  body_text?: string;
+  body?: string;
+  content?: string;
+  text?: string;
+  header_text?: string;
+  components?: RawMetaComponent[] | string;
+  example_params?: string[];
+  examples?: string[];
+};
+
+/**
+ * Extrait et normalise les modèles Meta APPROVED depuis la réponse JSON de KwingoChat
+ * (tolérant aux formats `{ data: [...] }`, `{ data: { templates: [...] } }`, `{ templates: [...] }` ou `[...]`).
+ */
+export function parseKwingoTemplatesPayload(json: unknown): {
+  templates: MetaApprovedTemplate[];
+  rawCount: number;
+} {
+  let list: unknown[] = [];
+  if (Array.isArray(json)) {
+    list = json;
+  } else if (json && typeof json === "object") {
+    const obj = json as Record<string, unknown>;
+    if (Array.isArray(obj.data)) {
+      list = obj.data;
+    } else if (Array.isArray(obj.templates)) {
+      list = obj.templates;
+    } else if (obj.data && typeof obj.data === "object") {
+      const inner = obj.data as Record<string, unknown>;
+      if (Array.isArray(inner.templates)) list = inner.templates;
+      else if (Array.isArray(inner.data)) list = inner.data;
+    }
+  }
+
+  const results: MetaApprovedTemplate[] = [];
+  const seen = new Set<string>();
+
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const t = item as RawKwingoTemplate;
+    const name = (t.name ?? t.template_name ?? t.templateName ?? "").trim();
+    if (!name) continue;
+    if (t.status && t.status.trim().toUpperCase() !== "APPROVED") continue;
+
+    let components: RawMetaComponent[] | null = null;
+    if (Array.isArray(t.components)) {
+      components = t.components;
+    } else if (typeof t.components === "string" && t.components.trim().startsWith("[")) {
+      try {
+        const parsed = JSON.parse(t.components);
+        if (Array.isArray(parsed)) components = parsed as RawMetaComponent[];
+      } catch {
+        components = null;
+      }
+    }
+
+    const bodyText = (t.body_text ?? t.body ?? t.content ?? t.text ?? "").trim();
+    if (!components && !bodyText && !t.category) continue;
+
+    const rawLang =
+      typeof t.language === "string"
+        ? t.language
+        : t.language && typeof t.language === "object"
+          ? t.language.code
+          : undefined;
+    const language = (rawLang ?? "").trim() || "fr";
+
+    const key = `${name}:${language}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const bodyComp = components?.find((c) => (c.type ?? "").toUpperCase() === "BODY") ?? null;
+    const rawBody = bodyText || bodyComp?.text || `Bonjour {{1}}, message de JAMAAL Luxury.`;
+
+    const rawExamples = bodyComp?.example?.body_text;
+    const examples = Array.isArray(rawExamples)
+      ? (Array.isArray(rawExamples[0]) ? rawExamples[0] : rawExamples).map((v) => String(v).trim())
+      : Array.isArray(t.example_params)
+        ? t.example_params.map((v) => String(v).trim())
+        : Array.isArray(t.examples)
+          ? t.examples.map((v) => String(v).trim())
+          : [];
+
+    const matches = rawBody.match(/\{\{\d+\}\}/g) ?? [];
+    const category = (t.category ?? "").trim().toUpperCase() || "UTILITY";
+
+    results.push({
+      id: `meta:${name}:${language}`,
+      title: `${name} · ${category} (${language})`,
+      templateName: name,
+      language,
+      category,
+      text: formatMetaTemplateBody(rawBody, examples),
+      rawBody,
+      isMetaApproved: true,
+      paramCount: matches.length,
+      exampleParams: examples,
+    });
+  }
+
+  return { templates: results, rawCount: list.length };
+}
+
+/**
  * Résout le modèle Meta à envoyer hors fenêtre 24 h (pur, testé).
  * - Préfère toujours une correspondance exacte dans les modèles approuvés synchronisés.
  * - Ne remplace JAMAIS un modèle explicitement demandé (ex. `jamaal_suivi_commande`) par un autre

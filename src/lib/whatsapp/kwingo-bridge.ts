@@ -15,7 +15,11 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { canonicalizePhone } from "@/lib/phone";
 import { phoneTail } from "@/lib/phone-match";
-import { resolveKwingoTemplateSelection, type MetaApprovedTemplate } from "./auto-templates";
+import {
+  parseKwingoTemplatesPayload,
+  resolveKwingoTemplateSelection,
+  type MetaApprovedTemplate,
+} from "./auto-templates";
 
 export { resolveKwingoTemplateSelection, type MetaApprovedTemplate };
 
@@ -85,6 +89,7 @@ export interface KwingoStoredConnection {
 }
 
 const SETTING_KEY = "kwingochat_connection";
+const TEMPLATES_CACHE_KEY = "kwingochat_meta_templates_cache";
 
 export function kwingoBridgeConfig() {
   const apiUrl = (process.env.KWINGOCHAT_API_URL ?? "").trim().replace(/\/+$/, "");
@@ -108,7 +113,7 @@ export function kwingoBridgeConfig() {
  * Lit la connexion KwingoChat enregistrée depuis la fenêtre de connexion JAMAAL (table Setting),
  * et rafraîchit automatiquement le token Supabase s'il arrive à expiration.
  */
-export async function getKwingoConnection(): Promise<{
+export async function getKwingoConnection(opts: { forceRefresh?: boolean } = {}): Promise<{
   connected: boolean;
   apiUrl: string;
   supabaseUrl: string;
@@ -126,12 +131,20 @@ export async function getKwingoConnection(): Promise<{
       const parsed = JSON.parse(decryptPayload(row.value)) as KwingoStoredConnection;
       let token = parsed.accessToken;
       const nowSec = Math.floor(Date.now() / 1000);
+      const resolvedApiUrl = (
+        parsed.apiUrl && !parsed.apiUrl.includes("1952bd87.up.railway.app")
+          ? parsed.apiUrl
+          : envCfg.apiUrl || "https://kwingochat-backend.onrender.com/api/v1"
+      ).replace(/\/+$/, "");
 
-      // Rafraîchissement automatique du token s'il expire dans moins de 2 minutes :
+      // Rafraîchissement automatique du token s'il expire dans moins de 2 minutes (ou sur demande après un 401) :
       // 1. Passe d'abord par le backend KwingoChat (/auth/refresh) pour ne pas dépendre des variables Supabase côté JAMAAL
       // 2. Repli sur Supabase direct uniquement si /auth/refresh n'est pas encore déployé sur KwingoChat
-      if (parsed.refreshToken && parsed.expiresAt && parsed.expiresAt - nowSec < 120) {
-        const apiBase = (parsed.apiUrl || envCfg.apiUrl).replace(/\/+$/, "");
+      const needsRefresh =
+        Boolean(parsed.refreshToken) &&
+        (opts.forceRefresh === true || (Boolean(parsed.expiresAt) && (parsed.expiresAt ?? 0) - nowSec < 120));
+      if (needsRefresh && parsed.refreshToken) {
+        const apiBase = resolvedApiUrl;
         let refreshed: {
           access_token?: string;
           refresh_token?: string;
@@ -185,14 +198,9 @@ export async function getKwingoConnection(): Promise<{
       }
 
       if (token) {
-        // Si l'URL enregistrée pointait vers l'instance Railway non configurée, bascule sur KWINGOCHAT_API_URL (.env)
-        const resolvedApiUrl =
-          parsed.apiUrl && !parsed.apiUrl.includes("1952bd87.up.railway.app")
-            ? parsed.apiUrl
-            : envCfg.apiUrl || "https://kwingochat-backend.onrender.com/api/v1";
         return {
           connected: true,
-          apiUrl: resolvedApiUrl.replace(/\/+$/, ""),
+          apiUrl: resolvedApiUrl,
           supabaseUrl: (parsed.supabaseUrl || envCfg.supabaseUrl).replace(/\/+$/, ""),
           email: parsed.email || null,
           companyId: parsed.companyId || envCfg.companyId || "c7c500e4-0a75-40ca-afd6-74acf07da6f9",
@@ -658,114 +666,213 @@ export async function syncLiveFromKwingo(activePhone?: string, force = false): P
  * Envoie un message WhatsApp via l'API KwingoChat (compte Jamaal Luxury) si la connexion est active.
  * Renvoie `null` si KwingoChat n'est pas connecté (pour permettre le repli sur l'envoi Meta direct / simulation).
  */
-let metaTemplatesCache: { expiresAt: number; data: MetaApprovedTemplate[] } | null = null;
+export interface KwingoTemplatesResult {
+  templates: MetaApprovedTemplate[];
+  source: "live" | "memory_cache" | "db_cache" | "empty";
+  syncedAt: string | null;
+  error: string | null;
+}
 
-/**
- * Formate le corps d'un modèle Meta en remplaçant {{1}} par {prenom}
- * et {{2}}, {{3}}... par leurs valeurs d'exemple Meta pour un aperçu lisible.
- */
-function formatMetaTemplateBody(rawBody: string, examples: string[]): string {
-  return rawBody
-    .replace(/\{\{(\d+)\}\}/g, (_match, idxStr) => {
-      const idx = Number(idxStr) - 1;
-      if (idx === 0) return "{prenom}";
-      return (examples[idx] ?? "").trim() || `Info ${idx + 1}`;
-    })
-    .replace(/[ \t]{2,}/g, " ")
-    .trim();
+let metaTemplatesCache: { expiresAt: number; syncedAt: string; data: MetaApprovedTemplate[] } | null = null;
+
+async function readDbTemplatesCache(): Promise<{ syncedAt: string | null; data: MetaApprovedTemplate[] }> {
+  try {
+    const row = await prisma.setting.findUnique({ where: { key: TEMPLATES_CACHE_KEY } });
+    if (!row?.value) return { syncedAt: null, data: [] };
+    const parsed = JSON.parse(row.value) as { syncedAt?: string; data?: MetaApprovedTemplate[] };
+    const data = Array.isArray(parsed?.data)
+      ? parsed.data.filter((t) => t?.templateName && t.templateName.toLowerCase() !== "hello_world")
+      : [];
+    return { syncedAt: parsed?.syncedAt ?? null, data };
+  } catch {
+    return { syncedAt: null, data: [] };
+  }
+}
+
+async function writeDbTemplatesCache(data: MetaApprovedTemplate[], syncedAt: string): Promise<void> {
+  try {
+    const value = JSON.stringify({ syncedAt, data });
+    await prisma.setting.upsert({
+      where: { key: TEMPLATES_CACHE_KEY },
+      create: { key: TEMPLATES_CACHE_KEY, value },
+      update: { value },
+    });
+  } catch {
+    // non-bloquant
+  }
 }
 
 /**
  * Récupère les modèles WhatsApp réellement approuvés par Meta depuis KwingoChat
- * (compte Jamaal Luxury, via GET /api/v1/templates/sync), avec cache mémoire de 5 min.
+ * avec statut de synchronisation, rafraîchissement auto du token sur 401,
+ * cache mémoire (5 min) et cache persistant en base (Setting) contre les cold starts.
  */
-export async function fetchKwingoMetaTemplates(opts: { forceRefresh?: boolean } = {}): Promise<MetaApprovedTemplate[]> {
+export async function fetchKwingoMetaTemplatesWithStatus(
+  opts: { forceRefresh?: boolean } = {},
+): Promise<KwingoTemplatesResult> {
   if (!opts.forceRefresh && metaTemplatesCache && metaTemplatesCache.expiresAt > Date.now()) {
-    return metaTemplatesCache.data;
+    return {
+      templates: metaTemplatesCache.data,
+      source: "memory_cache",
+      syncedAt: metaTemplatesCache.syncedAt,
+      error: null,
+    };
   }
 
-  const results: MetaApprovedTemplate[] = [];
-  const seen = new Set<string>();
+  let conn = await getKwingoConnection();
+  let lastError: string | null = null;
+  let results: MetaApprovedTemplate[] = [];
 
-  const conn = await getKwingoConnection();
-  if (conn.connected && conn.accessToken) {
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${conn.accessToken}`,
-      "X-Bridge-Secret": conn.accessToken,
+  if (!conn.connected || !conn.accessToken || !conn.apiUrl) {
+    lastError = "Compte KwingoChat non connecté (connectez Jamaal Luxury depuis l'onglet 1. Messagerie & Conversations).";
+  } else {
+    const makeHeaders = (c: typeof conn) => {
+      const h: Record<string, string> = {
+        Authorization: `Bearer ${c.accessToken}`,
+        "X-Bridge-Secret": c.accessToken!,
+      };
+      if (c.companyId) h["X-Company-Id"] = c.companyId;
+      return h;
     };
-    if (conn.companyId) headers["X-Company-Id"] = conn.companyId;
 
-    for (const ep of ["/templates/sync", "/campaigns/templates/sync", "/settings/templates/sync"]) {
-      const res = await fetch(`${conn.apiUrl}${ep}`, {
-        method: "GET",
-        headers,
-        signal: AbortSignal.timeout(8_000),
-      }).catch(() => null);
-
-      if (!res?.ok) continue;
-      const json = (await res.json().catch(() => null)) as {
-        data?: {
-          id?: string;
-          name?: string;
-          language?: string;
-          category?: string;
-          status?: string;
-          body_text?: string;
-          header_text?: string;
-          components?: {
-            type?: string;
-            text?: string;
-            example?: { body_text?: string[][] };
-          }[];
-        }[];
-      } | null;
-
-      const list = Array.isArray(json?.data) ? json.data : [];
-      for (const t of list) {
-        if (!t.name || (t.status && t.status.toUpperCase() !== "APPROVED")) continue;
-        if (!t.components && !t.body_text && !t.category) continue;
-        const key = `${t.name}:${t.language || "fr"}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-
-        const bodyComp = Array.isArray(t.components)
-          ? t.components.find((c) => (c.type ?? "").toUpperCase() === "BODY")
-          : null;
-        const rawBody = t.body_text || bodyComp?.text || `Bonjour {{1}}, message de JAMAAL Luxury.`;
-        const examples = bodyComp?.example?.body_text?.[0]?.map((v) => String(v).trim()) ?? [];
-        const matches = rawBody.match(/\{\{\d+\}\}/g) ?? [];
-
-        results.push({
-          id: `meta:${t.name}:${t.language || "fr"}`,
-          title: `${t.name} · ${t.category || "UTILITY"} (${t.language || "fr"})`,
-          templateName: t.name,
-          language: t.language || "fr",
-          category: t.category || "UTILITY",
-          text: formatMetaTemplateBody(rawBody, examples),
-          rawBody,
-          isMetaApproved: true,
-          paramCount: matches.length,
-          exampleParams: examples,
+    const callEndpoint = async (ep: string, c: typeof conn, timeoutMs: number) => {
+      try {
+        const res = await fetch(`${c.apiUrl}${ep}`, {
+          method: "GET",
+          headers: makeHeaders(c),
+          signal: AbortSignal.timeout(timeoutMs),
         });
+        return { res, networkErr: null as string | null };
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "Erreur réseau";
+        return {
+          res: null as Response | null,
+          networkErr: /timeout|abort/i.test(msg) ? `Délai dépassé (${Math.round(timeoutMs / 1000)} s) sur ${ep}` : msg,
+        };
       }
-      if (results.length > 0) break;
+    };
+
+    let retriedAuth = false;
+    const endpoints: { path: string; timeoutMs: number }[] = [
+      { path: "/templates/sync", timeoutMs: 12_000 },
+      { path: "/templates", timeoutMs: 8_000 },
+      { path: "/campaigns/templates/sync", timeoutMs: 8_000 },
+      { path: "/settings/templates/sync", timeoutMs: 8_000 },
+    ];
+
+    for (let i = 0; i < endpoints.length; i++) {
+      const { path: ep, timeoutMs } = endpoints[i];
+      let { res, networkErr } = await callEndpoint(ep, conn, timeoutMs);
+
+      // Si le jeton KwingoChat a expiré (401), tenter un rafraîchissement forcé une seule fois
+      if (res?.status === 401 && !retriedAuth) {
+        retriedAuth = true;
+        const refreshedConn = await getKwingoConnection({ forceRefresh: true });
+        if (refreshedConn.connected && refreshedConn.accessToken) {
+          conn = refreshedConn;
+          const retry = await callEndpoint(ep, conn, timeoutMs);
+          res = retry.res;
+          networkErr = retry.networkErr;
+        }
+      }
+
+      if (networkErr) {
+        lastError = `${networkErr} (le serveur KwingoChat est peut-être en cours de réveil)`;
+        // Après un timeout sur /templates/sync, tenter uniquement /templates (lecture rapide), pas les autres /sync
+        if (ep === "/templates/sync") continue;
+        break;
+      }
+
+      if (!res) continue;
+
+      if (res.status === 401 || res.status === 403) {
+        lastError = `Session KwingoChat expirée ou refusée (HTTP ${res.status}). Reconnectez le compte dans « 1. Messagerie & Conversations ».`;
+        break;
+      }
+
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => null)) as { error?: { message?: string } | string; message?: string } | null;
+        const detail =
+          (typeof errBody?.error === "object" && errBody.error ? errBody.error.message : typeof errBody?.error === "string" ? errBody.error : null) ||
+          errBody?.message ||
+          "";
+        lastError = `KwingoChat ${ep} : HTTP ${res.status}${detail ? ` (${detail.slice(0, 120)})` : ""}`;
+        // Sur 404/405 on essaie la route suivante ; sur 5xx on tente juste /templates si on venait de /templates/sync
+        if (res.status === 404 || res.status === 405 || ep === "/templates/sync") continue;
+        break;
+      }
+
+      const json = await res.json().catch(() => null);
+      const parsed = parseKwingoTemplatesPayload(json);
+      if (parsed.templates.length > 0) {
+        results = parsed.templates;
+        lastError = null;
+        break;
+      }
+
+      lastError =
+        parsed.rawCount > 0
+          ? `KwingoChat (${ep}) a renvoyé ${parsed.rawCount} modèle(s), mais aucun au statut APPROVED.`
+          : `KwingoChat (${ep}) a répondu HTTP 200 avec 0 modèle.`;
     }
   }
 
   if (results.length > 0) {
+    const syncedAt = new Date().toISOString();
     metaTemplatesCache = {
       expiresAt: Date.now() + 5 * 60 * 1000,
+      syncedAt,
       data: results,
     };
-    return results;
+    await writeDbTemplatesCache(results, syncedAt);
+    return {
+      templates: results,
+      source: "live",
+      syncedAt,
+      error: null,
+    };
   }
 
-  // Si la synchro KwingoChat échoue momentanément, conserver le dernier cache réel connu ;
-  // ne jamais injecter de faux modèle « hello_world » (en_US) absent du compte Meta de production.
+  // Repli sur le dernier cache réel connu (mémoire puis base de données) — jamais de faux « hello_world »
   if (metaTemplatesCache?.data.length) {
-    return metaTemplatesCache.data;
+    return {
+      templates: metaTemplatesCache.data,
+      source: "memory_cache",
+      syncedAt: metaTemplatesCache.syncedAt,
+      error: lastError,
+    };
   }
-  return [];
+
+  const dbCache = await readDbTemplatesCache();
+  if (dbCache.data.length > 0) {
+    metaTemplatesCache = {
+      expiresAt: Date.now() + 60 * 1000,
+      syncedAt: dbCache.syncedAt ?? new Date().toISOString(),
+      data: dbCache.data,
+    };
+    return {
+      templates: dbCache.data,
+      source: "db_cache",
+      syncedAt: dbCache.syncedAt,
+      error: lastError,
+    };
+  }
+
+  return {
+    templates: [],
+    source: "empty",
+    syncedAt: null,
+    error: lastError,
+  };
+}
+
+/**
+ * Récupère les modèles WhatsApp réellement approuvés par Meta depuis KwingoChat
+ * (compte Jamaal Luxury, via GET /api/v1/templates/sync), avec cache mémoire + base de données.
+ */
+export async function fetchKwingoMetaTemplates(opts: { forceRefresh?: boolean } = {}): Promise<MetaApprovedTemplate[]> {
+  const res = await fetchKwingoMetaTemplatesWithStatus(opts);
+  return res.templates;
 }
 
 export async function sendViaKwingoConnection(opts: {

@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { resolveKwingoTemplateSelection, type MetaApprovedTemplate } from "../whatsapp/auto-templates";
+import {
+  parseKwingoTemplatesPayload,
+  resolveKwingoTemplateSelection,
+  type MetaApprovedTemplate,
+} from "../whatsapp/auto-templates";
 
 const suiviTpl: MetaApprovedTemplate = {
   id: "meta:jamaal_suivi_commande:fr",
@@ -98,4 +102,48 @@ test("KwingoChat : repli sans modèle demandé choisit un vrai modèle français
   assert.equal(res.templateName, "jamaal_anniversaire");
   assert.equal(res.language, "fr");
   assert.equal(res.matchedTemplate, otherTpl);
+});
+
+test("parseKwingoTemplatesPayload : accepte les différents formats JSON KwingoChat et filtre APPROVED", () => {
+  const fromDataTemplates = parseKwingoTemplatesPayload({
+    data: {
+      templates: [
+        {
+          name: "jamaal_suivi_commande",
+          language: { code: "fr" },
+          category: "UTILITY",
+          status: "APPROVED",
+          components: JSON.stringify([
+            {
+              type: "BODY",
+              text: "Bonjour {{1}}, commande {{2}} : {{3}} ({{4}})",
+              example: { body_text: [["Awa", "USGSQSGI", "Confirmée", "https://www.jamaal.sn/suivi/1"]] },
+            },
+          ]),
+        },
+        {
+          name: "modele_rejete",
+          language: "fr",
+          category: "MARKETING",
+          status: "REJECTED",
+          body_text: "Refusé",
+        },
+      ],
+    },
+  });
+  assert.equal(fromDataTemplates.rawCount, 2);
+  assert.equal(fromDataTemplates.templates.length, 1);
+  assert.equal(fromDataTemplates.templates[0].templateName, "jamaal_suivi_commande");
+  assert.equal(fromDataTemplates.templates[0].language, "fr");
+  assert.equal(fromDataTemplates.templates[0].paramCount, 4);
+  assert.match(fromDataTemplates.templates[0].text, /Bonjour \{prenom\}, commande USGSQSGI/);
+
+  const fromRootTemplates = parseKwingoTemplatesPayload({
+    templates: [
+      { template_name: "jamaal_kit_matin", language: "fr", category: "UTILITY", body: "Bonjour {{1}}, {{2}}" },
+    ],
+  });
+  assert.equal(fromRootTemplates.templates.length, 1);
+  assert.equal(fromRootTemplates.templates[0].templateName, "jamaal_kit_matin");
+  assert.equal(fromRootTemplates.templates[0].paramCount, 2);
 });
