@@ -87,7 +87,7 @@ export default async function GoodsCreditsPage({ searchParams }: { searchParams:
           </form>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[960px] text-sm">
+          <table className="w-full min-w-[1080px] text-sm">
             <thead className="bg-cream/60 text-left text-xs uppercase tracking-wide text-navy/60">
               <tr>
                 <th className="px-4 py-3">Crédit</th>
@@ -98,6 +98,7 @@ export default async function GoodsCreditsPage({ searchParams }: { searchParams:
                 <th className="px-3 py-3 text-right">Reste dû</th>
                 <th className="px-3 py-3">Avancement</th>
                 <th className="px-3 py-3">Statut</th>
+                <th className="px-3 py-3"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -131,6 +132,13 @@ export default async function GoodsCreditsPage({ searchParams }: { searchParams:
                     <td className="px-3 py-3 text-right font-semibold tabular-nums text-navy">{formatPrice(c.balance)}</td>
                     <td className="px-3 py-3"><div className="h-2 w-28 rounded-full bg-cream"><div className="h-2 rounded-full bg-emerald-600" style={{ width: `${pct}%` }} /></div><span className="text-xs text-navy/60">{pct} %</span></td>
                     <td className="px-3 py-3"><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_CLS[c.status]}`}>{CREDIT_STATUS_LABELS[c.status]}</span></td>
+                    <td className="px-3 py-3 text-right">
+                      {c.status !== "ANNULE" && (
+                        <Link href={`/admin/credits-revendeurs/${c.id}?modifier=1#modifier`} className="inline-flex items-center rounded-full border border-navy/30 px-3 py-1 text-xs font-semibold text-navy hover:bg-cream">
+                          Modifier le crédit
+                        </Link>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
