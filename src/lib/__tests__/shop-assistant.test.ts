@@ -101,3 +101,17 @@ test("l'assistant du site passe commande seulement après confirmation et total 
   const order = SHOP_CART_TOOLS.find((t) => t.name === "passer_commande");
   assert.ok((order?.parameters?.required as string[] | undefined)?.includes("confirme"));
 });
+
+import { speakableText } from "../speakable-text";
+
+test("réponse lue à voix haute : sans liens ni mise en forme", () => {
+  assert.equal(speakableText("**Aqua Soul** à 25 000 FCFA : [voir](/produits/aqua-soul)\n- 30 ml\n- 70 ml"), "Aqua Soul à 25 000 francs CFA : voir 30 ml 70 ml");
+});
+
+test("Awa : guide d'achat complet, écrit et vocal", () => {
+  const p = shopSystemPrompt();
+  assert.match(p, /Tu es Awa/);
+  assert.match(p, /jamais une vraie personne/);
+  assert.match(p, /Guide d'achat en ligne/);
+  assert.match(p, /\[vocal\]/);
+});

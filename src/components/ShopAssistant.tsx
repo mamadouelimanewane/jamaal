@@ -4,7 +4,9 @@ import { useLocale, useT, useSiteWhatsApp, usePrice } from "@/components/i18n/Lo
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import { CreditCard, Loader2, RotateCcw, SendHorizontal, ShoppingBag, Sparkles, Undo2, X } from "lucide-react";
+import { CreditCard, Loader2, Mic, RotateCcw, SendHorizontal, ShoppingBag, Square, Undo2, Volume2, VolumeX, X } from "lucide-react";
+import { ConseillereAvatar } from "@/components/ConseillereAvatar";
+import { speakableText } from "@/lib/speakable-text";
 import { askAssistantApi, type AssistantCartAction, type AssistantOrderInfo } from "@/lib/assistant-client";
 import type { ChatMessage } from "@/lib/ai/assistant";
 import { useCartStore, type CartItem } from "@/lib/cart-store";
@@ -12,6 +14,7 @@ import { ChatMarkdown } from "@/components/ChatMarkdown";
 import { whatsappLink } from "@/lib/contact";
 
 const SUGGESTIONS = [
+  "Comment acheter en ligne ?",
   "Un parfum frais pour homme",
   "Fais-moi un panier de 30 000 FCFA",
   "Je veux commander mon panier",
@@ -24,7 +27,12 @@ const SUGGESTIONS = [
 
 const STORAGE_KEY = "jamaal_conseil_v1";
 const WELCOME =
-  "Bonjour et bienvenue chez JAMAAL ! Dites-moi ce que vous cherchez (senteur, budget, occasion, personne à qui l'offrir) ou donnez-moi votre liste et votre budget : je vous conseille, je remplis votre panier, je vous donne le total exact et je passe la commande avec vous.";
+  "Bonjour, je suis Awa, votre conseillère JAMAAL. Je suis votre guide d'achat en ligne, à l'écrit ou à la voix : touchez le micro et parlez-moi en français ou en wolof.\n\nJe vous aide à :\n• choisir un parfum ou un soin ;\n• faire votre marché selon votre budget ;\n• remplir le panier et connaître le total exact ;\n• commander, payer et suivre la livraison.\n\nQue cherchez-vous ?";
+
+const VOICE_PREFIX = "[vocal] ";
+const MAX_VOICE_SEC = 60;
+const SPEECH_LANG: Record<string, string> = { fr: "fr-FR", en: "en-GB", ar: "ar-SA", it: "it-IT" };
+
 
 type AssistantUiMessage = ChatMessage & {
   cartActions?: AssistantCartAction[];
@@ -46,6 +54,11 @@ export function ShopAssistant() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [voice, setVoice] = useState<"idle" | "rec" | "busy">("idle");
+  const [voiceSec, setVoiceSec] = useState(0);
+  const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
+  const recRef = useRef<MediaRecorder | null>(null);
+  const voiceTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -61,7 +74,7 @@ export function ShopAssistant() {
     try {
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-30).map(({ role, text, order }) => ({ role, text, ...(order ? { order } : {}) }))));
     } catch {}
-    if (open) bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    if (open && (messages.length || loading)) bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, loading, open]);
   useEffect(() => {
     if (!open) return;
@@ -74,7 +87,84 @@ export function ShopAssistant() {
     };
   }, [open]);
 
-  async function send(question: string) {
+  // Fermeture de la fenêtre : on coupe la voix et le micro.
+  useEffect(() => {
+    if (open) return;
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {}
+    if (recRef.current?.state === "recording") recRef.current.stop();
+  }, [open]);
+  useEffect(() => () => {
+    if (voiceTimer.current) clearInterval(voiceTimer.current);
+    recRef.current?.stream.getTracks().forEach((t) => t.stop());
+  }, []);
+  useEffect(() => {
+    if (voice === "rec" && voiceSec >= MAX_VOICE_SEC && recRef.current?.state === "recording") recRef.current.stop();
+  }, [voice, voiceSec]);
+
+  function speakMessage(index: number, text: string) {
+    try {
+      const synth = window.speechSynthesis;
+      if (!synth) return;
+      synth.cancel();
+      if (speakingIndex === index) return setSpeakingIndex(null);
+      const u = new SpeechSynthesisUtterance(speakableText(text));
+      const lang = SPEECH_LANG[locale] ?? "fr-FR";
+      u.lang = lang;
+      u.rate = 0.98;
+      const voices = synth.getVoices().filter((v) => v.lang?.toLowerCase().startsWith(lang.slice(0, 2)));
+      // Une voix de femme si le téléphone en propose une (Awa est une conseillère).
+      u.voice = voices.find((v) => /female|femme|amelie|amélie|audrey|marie|julie|denise|hortense|virginie|aurelie|samantha|alice|zira|hazel|libby|sonia|elsa|salma|laila/i.test(v.name)) ?? voices[0] ?? null;
+      u.onend = () => setSpeakingIndex((cur) => (cur === index ? null : cur));
+      u.onerror = u.onend;
+      setSpeakingIndex(index);
+      synth.speak(u);
+    } catch {
+      setSpeakingIndex(null);
+    }
+  }
+
+  async function startVoice() {
+    setError(null);
+    if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) return setError("Votre navigateur ne permet pas d'enregistrer : écrivez votre message.");
+    try {
+      window.speechSynthesis?.cancel();
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const type = ["audio/webm", "audio/mp4", "audio/ogg"].find((t) => MediaRecorder.isTypeSupported?.(t)) ?? "";
+      const r = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+      const chunks: Blob[] = [];
+      r.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      r.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (voiceTimer.current) clearInterval(voiceTimer.current);
+        const blob = new Blob(chunks, { type: r.mimeType || type || "audio/webm" });
+        if (blob.size < 1500) return setVoice("idle");
+        setVoice("busy");
+        try {
+          const fd = new FormData();
+          fd.append("audio", new File([blob], "vocal", { type: blob.type.split(";")[0] }));
+          const res = await fetch("/api/assistant/boutique/vocal", { method: "POST", body: fd });
+          const data = (await res.json().catch(() => null)) as { ok: boolean; text?: string; error?: string } | null;
+          setVoice("idle");
+          if (data?.ok && data.text) send(VOICE_PREFIX + data.text, true);
+          else setError(data?.error ?? "Je n'ai pas pu écouter ce vocal : réessayez ou écrivez votre message.");
+        } catch {
+          setVoice("idle");
+          setError("Connexion perdue, réessayez.");
+        }
+      };
+      recRef.current = r;
+      r.start();
+      setVoiceSec(0);
+      setVoice("rec");
+      voiceTimer.current = setInterval(() => setVoiceSec((x) => x + 1), 1000);
+    } catch {
+      setError("Micro refusé : autorisez le micro, ou écrivez votre message.");
+    }
+  }
+
+  async function send(question: string, spoken = false) {
     const q = question.trim();
     if (!q || loading) return;
     const next: AssistantUiMessage[] = [...messages, { role: "user", text: q.slice(0, 1000) }];
@@ -91,6 +181,8 @@ export function ShopAssistant() {
         if (res.cartActions?.length) applyCartActions(res.cartActions);
         // Commande passée : le panier commandé est vidé (il est dans la commande).
         if (res.order) useCartStore.getState().clear();
+        // Question posée à la voix : Awa répond aussi à voix haute.
+        if (spoken) setTimeout(() => speakMessage(next.length, res.text), 50);
         setMessages([
           ...next,
           {
@@ -142,10 +234,13 @@ export function ShopAssistant() {
           type="button"
           onClick={() => setOpen(true)}
           aria-label={tr("Ouvrir la conseillère JAMAAL")}
-          className="fixed bottom-[5.5rem] right-5 z-40 flex h-14 items-center gap-2 rounded-full bg-conseil pl-4 pr-5 text-white shadow-lg shadow-conseil/30 transition hover:scale-105"
+          className="fixed bottom-[5.5rem] right-5 z-40 flex h-14 items-center gap-2 rounded-full bg-conseil pl-1.5 pr-5 text-white shadow-lg shadow-conseil/30 transition hover:scale-105"
         >
-          <Sparkles size={20} className="text-conseil-accent" />
-          <span className="text-sm font-semibold">{tr("Conseil")}</span>
+          <ConseillereAvatar size={44} className="rounded-full ring-2 ring-white/70" />
+          <span className="text-left leading-tight">
+            <span className="block text-sm font-semibold">{tr("Demander à Awa")}</span>
+            <span className="block text-[10px] text-white/75">{tr("Conseil · écrit ou vocal")}</span>
+          </span>
         </button>
       )}
 
@@ -157,12 +252,10 @@ export function ShopAssistant() {
           className="fixed inset-x-0 bottom-0 z-50 flex h-[88dvh] flex-col overflow-hidden rounded-t-3xl border border-line bg-white shadow-2xl shadow-conseil/20 sm:inset-x-auto sm:bottom-5 sm:right-5 sm:h-[min(640px,calc(100dvh-2.5rem))] sm:w-[400px] sm:rounded-3xl"
         >
           <div className="flex items-center gap-3 bg-conseil px-5 py-4 text-white">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10">
-              <Sparkles size={20} className="text-conseil-accent" />
-            </span>
+            <ConseillereAvatar size={44} speaking={speakingIndex !== null} className="shrink-0 rounded-full ring-2 ring-white/40" />
             <div className="min-w-0 flex-1">
-              <p className="font-serif-display text-lg font-semibold leading-tight">{tr("Conseillère JAMAAL")}</p>
-              <p className="text-xs text-white/70">{tr("Assistante IA · conseil, panier, commande")}</p>
+              <p className="font-serif-display text-lg font-semibold leading-tight">Awa</p>
+              <p className="text-xs text-white/70">{tr("Conseillère JAMAAL · écrit et vocal")}</p>
             </div>
             {messages.length > 0 && (
               <button
@@ -184,7 +277,10 @@ export function ShopAssistant() {
           </div>
 
           <div className="flex-1 space-y-3 overflow-y-auto bg-conseil-light/60 px-4 py-4">
-            <div className="max-w-[90%] rounded-2xl rounded-tl-sm bg-white px-4 py-3 text-sm leading-relaxed text-navy shadow-sm">{tr(WELCOME)}</div>
+            <div className="flex items-start gap-2">
+              <ConseillereAvatar size={30} className="mt-0.5 shrink-0 rounded-full" />
+              <div className="max-w-[88%] whitespace-pre-line rounded-2xl rounded-tl-sm bg-white px-4 py-3 text-sm leading-relaxed text-navy shadow-sm">{tr(WELCOME)}</div>
+            </div>
             {!messages.length && (
               <div className="flex flex-wrap gap-2 pt-1">
                 {SUGGESTIONS.map((s) => (
@@ -201,15 +297,36 @@ export function ShopAssistant() {
             )}
             {messages.map((m, i) => (
               <div key={i} className="space-y-2">
-                <div className={m.role === "user" ? "flex justify-end" : "flex justify-start"}>
+                <div className={m.role === "user" ? "flex justify-end" : "flex items-start justify-start gap-2"}>
+                  {m.role === "assistant" && <ConseillereAvatar size={30} speaking={speakingIndex === i} className="mt-0.5 shrink-0 rounded-full" />}
                   <div
                     className={
                       m.role === "user"
                         ? "max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-conseil px-4 py-2.5 text-sm text-white"
-                        : "max-w-[92%] rounded-2xl rounded-tl-sm bg-white px-4 py-2.5 text-sm leading-relaxed text-navy shadow-sm"
+                        : "max-w-[85%] rounded-2xl rounded-tl-sm bg-white px-4 py-2.5 text-sm leading-relaxed text-navy shadow-sm"
                     }
                   >
-                    {m.role === "user" ? m.text : <ChatMarkdown text={m.text} onNavigate={onNavigate} linkClassName="font-semibold text-conseil-dark underline underline-offset-2" />}
+                    {m.role === "user" ? (
+                      m.text.startsWith(VOICE_PREFIX) ? (
+                        <span className="flex gap-1.5">
+                          <Mic size={14} className="mt-0.5 shrink-0 opacity-80" aria-label={tr("Message vocal")} />
+                          <span>{m.text.slice(VOICE_PREFIX.length)}</span>
+                        </span>
+                      ) : (
+                        m.text
+                      )
+                    ) : (
+                      <>
+                        <ChatMarkdown text={m.text} onNavigate={onNavigate} linkClassName="font-semibold text-conseil-dark underline underline-offset-2" />
+                        <button
+                          type="button"
+                          onClick={() => speakMessage(i, m.text)}
+                          className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-conseil-dark/80 hover:text-conseil-dark"
+                        >
+                          {speakingIndex === i ? <VolumeX size={13} /> : <Volume2 size={13} />} {speakingIndex === i ? tr("Arrêter") : tr("Écouter")}
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
                 {m.role === "assistant" && m.cartActions && (
@@ -249,7 +366,7 @@ export function ShopAssistant() {
             ))}
             {loading && (
               <div className="flex items-center gap-2 text-sm text-navy/60">
-                <Loader2 size={16} className="animate-spin" /> {tr("La conseillère cherche pour vous…")}
+                <Loader2 size={16} className="animate-spin" /> {tr("Awa cherche pour vous…")}
               </div>
             )}
             {error && (
@@ -283,10 +400,19 @@ export function ShopAssistant() {
                 }}
                 rows={1}
                 maxLength={1000}
-                placeholder={tr("Posez votre question…")}
+                placeholder={voice === "rec" ? tr("Je vous écoute… touchez ■ pour envoyer") : voice === "busy" ? tr("J'écoute votre vocal…") : tr("Écrivez ou touchez le micro…")}
                 aria-label={tr("Votre question")}
                 className="max-h-28 min-h-[44px] flex-1 resize-none rounded-2xl border border-line px-3 py-2.5 text-sm text-navy outline-none focus:border-conseil"
               />
+              {voice === "rec" ? (
+                <button type="button" onClick={() => recRef.current?.stop()} aria-label={tr("Envoyer le vocal")} className="flex items-center gap-1.5 rounded-2xl bg-rose-600 px-3 py-3 text-xs font-semibold text-white">
+                  <Square size={14} /> {MAX_VOICE_SEC - voiceSec} s
+                </button>
+              ) : (
+                <button type="button" onClick={startVoice} disabled={loading || voice === "busy"} aria-label={tr("Parler à Awa")} title={tr("Parler à Awa")} className="rounded-2xl border border-conseil/30 p-3 text-conseil hover:bg-conseil-light disabled:opacity-40">
+                  {voice === "busy" ? <Loader2 size={18} className="animate-spin" /> : <Mic size={18} />}
+                </button>
+              )}
               <button type="submit" disabled={loading || !input.trim()} aria-label={tr("Envoyer")} className="rounded-2xl bg-conseil p-3 text-white hover:bg-conseil-dark disabled:opacity-40">
                 <SendHorizontal size={18} />
               </button>
