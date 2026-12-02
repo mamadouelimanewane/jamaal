@@ -172,7 +172,8 @@ async function searchProducts(args: Args) {
     const category = fold(`${doc.category} ${doc.categoryLabel}`);
     let typeOk = true;
     if (requestedType.includes("parfum")) typeOk = category.includes("parfum");
-    else if (requestedType.includes("soin") || requestedType.includes("creme") || requestedType.includes("corps")) typeOk = /soin|creme|corps|hygiene/.test(category);
+    else if (requestedType.includes("gel") || requestedType.includes("douche") || requestedType.includes("savon")) typeOk = /gel|douche|bain|hygiene/.test(category);
+    else if (requestedType.includes("soin") || requestedType.includes("creme") || requestedType.includes("corps")) typeOk = /soin|creme|corps|hygiene|gel|douche|bain/.test(category);
     else if (requestedType.includes("maquillage") || requestedType.includes("beaute")) typeOk = /maquillage|beaute/.test(category);
     else if (requestedType.includes("cosmetique")) typeOk = /soin|creme|maquillage|beaute|corps/.test(category);
     else if (requestedType.includes("maison") || requestedType.includes("entretien")) typeOk = /maison|entretien/.test(category);
