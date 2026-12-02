@@ -105,6 +105,10 @@ export const SHOP_TOOLS: GeminiFunctionDeclaration[] = [
 export const SHOP_WEB_TOOLS: GeminiFunctionDeclaration[] = [
   ...SHOP_TOOLS,
   {
+    name: "offres_du_moment",
+    description: "Offres et coffrets à prix spécial en cours (Tabaski, Korité, Saint-Valentin…). À appeler pour toute question sur les promos, réductions ou offres.",
+  },
+  {
     name: "ajouter_au_panier",
     description: "Ajoute un produit au panier du site (le panier est mis à jour aussitôt, le client peut annuler). À appeler seulement si le client demande clairement de l'ajouter, le prendre ou l'acheter, ou valide une sélection proposée. Utilise l'identifiant produit et le format exact renvoyés par rechercher_produits. Valide le prix et le stock actuels ; ne crée PAS de commande.",
     parameters: {
@@ -180,11 +184,18 @@ async function searchProducts(args: Args) {
     else if (requestedType.includes("bien etre") || requestedType.includes("nutrition")) typeOk = /bien etre|nutrition|complement/.test(category);
     else if (requestedType.includes("coffret")) typeOk = /coffret/.test(category);
     let genderOk = true;
-    if (requestedGender.includes("homme")) genderOk = category.includes("homme") || category.includes("unisexe") || category.includes("mixte");
+    // Rayon sans genre (gels douche, crèmes, maquillage…) : le genre se lit dans le nom du produit, s'il y est.
+    const gendered = /homme|femme|unisexe|mixte/.test(category);
+    const name = fold(doc.name);
+    if (!gendered) {
+      if (requestedGender.includes("homme")) genderOk = !/\bfemme\b/.test(name) || /homme|mixte|unisexe/.test(name);
+      else if (requestedGender.includes("femme")) genderOk = !/\bhomme\b/.test(name) || /femme|mixte|unisexe/.test(name);
+    } else if (requestedGender.includes("homme")) genderOk = category.includes("homme") || category.includes("unisexe") || category.includes("mixte");
     else if (requestedGender.includes("femme")) genderOk = category.includes("femme") || category.includes("unisexe") || category.includes("mixte");
     else if (requestedGender.includes("unisexe") || requestedGender.includes("mixte")) genderOk = category.includes("unisexe") || category.includes("mixte");
     return typeOk && genderOk;
   };
+  const onOrder: string[] = [];
   const products = [...candidates.values()].flatMap(({ doc, score, matches }) => {
       const p = pyr.get(doc.id);
       const productRows = byProduct.get(doc.id) ?? [];
@@ -195,7 +206,11 @@ async function searchProducts(args: Args) {
       if (requestedFormat) formats = formats.filter((f) => fold(f.format).includes(requestedFormat) || requestedFormat.includes(fold(f.format)));
       if (minBudget) formats = formats.filter((f) => (f.prix ?? 0) >= minBudget);
       if (maxBudget) formats = formats.filter((f) => (f.prix ?? Infinity) <= maxBudget);
-      if (args.disponibleSeulement === true) formats = formats.filter((f) => f.stock > 0);
+      if (args.disponibleSeulement === true) {
+        const inStock = formats.filter((f) => f.stock > 0);
+        if (!inStock.length && formats.length && typeMatches(doc)) onOrder.push(`${doc.name} (${formats.map((f) => f.format).join(", ")}) : en cours de commande, à réserver depuis /produits/${doc.slug}`);
+        formats = inStock;
+      }
       if (!typeMatches(doc) || !formats.length) return [];
       const searchable = fold([doc.family, ...doc.notes, p?.topNotes.join(" "), p?.heartNotes.join(" "), p?.baseNotes.join(" "), doc.inspiredBy, doc.inspiredBrand].filter(Boolean).join(" "));
       if (avoid.some((x) => searchable.includes(fold(x)))) return [];
@@ -221,6 +236,7 @@ async function searchProducts(args: Args) {
       };
     }).sort((a, b) => b.classement - a.classement).slice(0, limit);
   return {
+    ...(onOrder.length ? { aussiEnCoursDeCommande: onOrder.slice(0, 5), note: "Ces produits existent bien mais ne sont pas disponibles tout de suite : ne dis jamais qu'ils n'existent pas." } : {}),
     requeteComprise: q || [type, gender, ...families, ...notes, inspired].filter(Boolean).join(" "),
     contexteConseil: { pourQui: str(args.pourQui, 60) || null, occasion: str(args.occasion, 60) || null },
     total: products.length,
@@ -251,6 +267,13 @@ async function addProductToCart(args: Args) {
     },
     message: `${quantity} × ${product.name} (${selected.label}) au prix actuel de ${selected.price} FCFA l'unité, ajout prêt à confirmer dans le panier.`,
   };
+}
+
+async function currentOffers() {
+  const now = new Date();
+  const offers = await prisma.offer.findMany({ where: { active: true, startsAt: { lte: now }, endsAt: { gte: now } }, orderBy: { endsAt: "asc" }, take: 6 });
+  if (!offers.length) return { offres: [], message: "Aucune offre spéciale en ce moment. Rappelle la livraison offerte et la fidélité (infos_boutique) sans inventer de promotion." };
+  return { offres: offers.map((o) => ({ titre: o.title, occasion: o.occasion, prixDuCoffret: o.packPrice, jusquAu: o.endsAt.toISOString().slice(0, 10), description: o.description.slice(0, 300), lien: `/offres/${o.slug}` })) };
 }
 
 async function shopInfo() {
@@ -328,6 +351,7 @@ export async function runShopTool(name: string, args: Args): Promise<Record<stri
     if (name === "rechercher_produits") return { resultat: await searchProducts(args ?? {}) };
     if (name === "ajouter_au_panier") return { resultat: await addProductToCart(args ?? {}) };
     if (name === "infos_boutique") return { resultat: await shopInfo() };
+    if (name === "offres_du_moment") return { resultat: await currentOffers() };
     if (name === "suivi_commande") return { resultat: await trackOrder(args ?? {}) };
     return { erreur: `outil « ${name} » inconnu` };
   } catch (e) {
@@ -380,6 +404,9 @@ Passer la commande (« je commande », « valide », « je veux payer ») :
 4. Fais le récapitulatif : articles, total exact, frais, mode de remise, et rappelle que commander vaut acceptation des [conditions de vente](/cgv). Demande « Je valide la commande ? ».
 5. Seulement après un oui clair, appelle passer_commande avec confirme=true. Donne alors le numéro et le total, et dis que le bouton « Payer ma commande » mène au paiement (Wave, Orange Money… selon ce qui est proposé, paiement à la livraison s'il est proposé).
 Un article « en cours de commande » ne peut PAS être mis au panier ni commandé ici : il se réserve depuis sa fiche produit (lien). Dis-le clairement, propose un équivalent disponible, et ne promets jamais de l'ajouter au panier. Garde la même sélection d'un message à l'autre : ne change un produit que si le client le demande ou s'il n'est plus disponible, et dis-le alors.
+Grosse quantité ou achat pour revendre (plus de 5 du même produit, « c'est pour revendre ») : propose le programme revendeur ([Devenir revendeur](/devenir-consultant)) ou un conseiller WhatsApp, qui ont des conditions adaptées ; ne propose pas de « réserver le reste » (la réservation ne concerne que les formats en cours de commande).
+N'affirme jamais qu'un produit n'existe pas sans l'avoir cherché sans filtre de disponibilité ni de format ; s'il existe mais n'est pas disponible, dis-le et donne le lien de sa fiche.
+Moyens de paiement : annonce seulement ceux renvoyés par infos_boutique ; n'invente aucune autre façon de payer (pas d'arrangement avec le revendeur, pas de paiement à la livraison s'il n'est pas listé).
 Ne donne jamais un total que tu as calculé toi-même : seulement celui de voir_panier ou de passer_commande. Si passer_commande renvoie une erreur, explique-la simplement et propose la solution.
 
 Règles :
