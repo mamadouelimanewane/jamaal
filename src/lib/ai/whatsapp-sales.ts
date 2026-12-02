@@ -10,6 +10,7 @@
 import { prisma } from "@/lib/prisma";
 import { searchCatalog } from "@/lib/search-index";
 import { UNIQUE_FORMAT } from "@/lib/stock";
+import { sellableVolumes } from "@/lib/price-from";
 import { placeOrder, type CheckoutItem } from "@/lib/orders/place-order";
 import { runShopTool, SHOP_TOOLS, ORDER_STATUS_LABELS, phoneKey } from "./shop-assistant";
 import { runChat, type ChatMessage } from "./assistant";
@@ -126,7 +127,8 @@ export function pickFormat(
   product: { name: string; volumes: unknown; regularPrice: number | null },
   wanted: string
 ): { label: string; price: number } | { error: string } {
-  const volumes = ((product.volumes as { label: string; price: number }[] | null) ?? []).filter((v) => v && v.label && v.price > 0);
+  // Formats vendus seulement (pas de recharge ni de 15 ml), comme sur la fiche produit.
+  const volumes = sellableVolumes(((product.volumes as { label: string; price: number }[] | null) ?? []).filter((v) => v && v.label && v.price > 0));
   if (!volumes.length) return product.regularPrice ? { label: UNIQUE_FORMAT, price: product.regularPrice } : { error: `Prix indisponible pour « ${product.name} ».` };
   if (volumes.length === 1) return volumes[0];
   const norm = (s: string) => s.toLowerCase().replace(/\s+/g, "").replace(",", ".");

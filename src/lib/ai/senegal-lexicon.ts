@@ -14,7 +14,7 @@ export const WOLOF_REPLIES = false;
 /** Consigne de langue des réponses, selon le réglage ci-dessus. */
 export const REPLY_LANGUAGE_RULE = WOLOF_REPLIES
   ? "Réponds dans la langue du client : français par défaut ; s'il écrit ou parle en wolof (ou mélange wolof et français), réponds en wolof simple et naturel de Dakar, en gardant en français les noms de produits, les formats et les prix ; anglais s'il écrit en anglais."
-  : "Réponds en français (en anglais si le client écrit en anglais). Le client peut écrire ou parler en wolof : tu le comprends, mais tu réponds en français simple et chaleureux, sans phrase en wolof, sauf une salutation de politesse s'il en fait une (« Maalekum salaam », « Jërëjëf »). Ne propose pas de parler en wolof.";
+  : "Réponds en français (dans sa langue s'il écrit en anglais, en arabe ou en italien). Le client peut écrire ou parler en wolof : tu le comprends, mais tu réponds en français simple et chaleureux, sans phrase en wolof, sauf une salutation de politesse s'il en fait une (« Maalekum salaam », « Jërëjëf »). Ne propose pas de parler en wolof.";
 
 export const SENEGAL_LANGUAGE_GUIDE = `Comprendre les clients sénégalais (français du Sénégal, wolof, mélange des deux, écrit SMS, vocaux transcrits) :
 

@@ -115,3 +115,16 @@ test("Awa : guide d'achat complet, écrit et vocal", () => {
   assert.match(p, /Guide d'achat en ligne/);
   assert.match(p, /\[vocal\]/);
 });
+
+import { withDisplayPrices } from "../ai/shop-cart";
+
+test("versions anglaise et arabe : montants affichés dans la monnaie du visiteur, calculés par le site", () => {
+  const out = withDisplayPrices({ resultat: { lignes: [{ prixUnitaire: 28_700, quantite: 2, sousTotal: 57_400 }], totalAPayer: 57_400, livraison: { frais: "à calculer" } } }, (n) => `${Math.round(n / 8.1)} GMD`);
+  assert.equal(out.resultat.lignes[0].prixUnitaire, 28_700);
+  assert.equal((out.resultat.lignes[0] as Record<string, unknown>).prixUnitaireAffiche, "3543 GMD");
+  assert.equal((out.resultat as Record<string, unknown>).totalAPayerAffiche, "7086 GMD");
+  assert.equal((out.resultat.lignes[0] as Record<string, unknown>).quantiteAffiche, undefined);
+  assert.equal((out.resultat.livraison as Record<string, unknown>).fraisAffiche, undefined);
+  assert.match(shopSystemPrompt(new Date(), "en"), /GMD/);
+  assert.doesNotMatch(shopSystemPrompt(new Date(), "fr"), /Version du site/);
+});

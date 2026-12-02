@@ -7,7 +7,9 @@ import { clientIpFromHeaders, rateLimit } from "@/lib/rate-limit";
 import { geminiConfigured, GeminiError } from "@/lib/ai/gemini";
 import { runChat, type ChatMessage } from "@/lib/ai/assistant";
 import { runShopTool, SHOP_WEB_TOOLS, shopSystemPrompt } from "@/lib/ai/shop-assistant";
-import { changeCart, cleanCart, runShopCartTool, type ShopCartContext } from "@/lib/ai/shop-cart";
+import { changeCart, cleanCart, runShopCartTool, withDisplayPrices, type ShopCartContext } from "@/lib/ai/shop-cart";
+import { getRateFor } from "@/lib/fx";
+import { priceFormatter } from "@/lib/currency";
 import type { AssistantCartAction, AssistantOrderInfo } from "@/lib/assistant-client";
 
 export type ShopAssistantResult = { ok: true; text: string; cartActions?: AssistantCartAction[]; order?: AssistantOrderInfo } | { ok: false; error: string };
@@ -50,16 +52,23 @@ export async function askShopAssistant(history: ChatMessage[], opts: { cart?: un
 
   try {
     let queue: Promise<unknown> = Promise.resolve();
-    const ctx: ShopCartContext = { cart: cleanCart(opts.cart), consultantId: await refConsultantId(), locale: opts.locale === "en" ? "en" : "fr", actions: [], order: null };
+    const locale = ["fr", "it", "ar", "en"].includes(opts.locale ?? "") ? (opts.locale as string) : "fr";
+    // Versions anglaise et arabe : montants aussi donnés en GMD / MRU, au taux réglé par l'admin.
+    const display = locale === "en" || locale === "ar" ? priceFormatter(locale, await getRateFor(locale)) : null;
+    const ctx: ShopCartContext = { cart: cleanCart(opts.cart), consultantId: await refConsultantId(), locale: locale === "en" ? "en" : "fr", actions: [], order: null };
+    async function execTool(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+      if (!CART_TOOLS.has(name)) return runShopTool(name, args);
+      // Les outils d'un même tour partent en parallèle : ceux du panier passent l'un après l'autre.
+      const run = queue.then(async () => (name === "ajouter_au_panier" ? { resultat: await changeCart(ctx, "add", args ?? {}) } : (await runShopCartTool(ctx, name, args)) ?? {}));
+      queue = run.catch(() => undefined);
+      return run;
+    }
     const answer = await runChat({
-      system: shopSystemPrompt(),
+      system: shopSystemPrompt(new Date(), locale),
       tools: SHOP_WEB_TOOLS,
       exec: async (name, args) => {
-        if (!CART_TOOLS.has(name)) return runShopTool(name, args);
-        // Les outils d'un même tour partent en parallèle : ceux du panier passent l'un après l'autre.
-        const run = queue.then(async () => (name === "ajouter_au_panier" ? { resultat: await changeCart(ctx, "add", args ?? {}) } : (await runShopCartTool(ctx, name, args)) ?? {}));
-        queue = run.catch(() => undefined);
-        return run;
+        const out = await execTool(name, args);
+        return display ? withDisplayPrices(out, display) : out;
       },
       history: withCart(history, ctx),
       thinking: "low",

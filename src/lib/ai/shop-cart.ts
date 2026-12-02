@@ -14,6 +14,7 @@ import { geocodeFuzzy } from "@/lib/geocode";
 import { getCartPrices, previewCartDiscounts } from "@/lib/actions/cart";
 import { placeOrder, type CheckoutItem } from "@/lib/orders/place-order";
 import type { AssistantCartAction } from "@/lib/assistant-client";
+import { isUnsoldFormat } from "@/lib/price-from";
 import type { GeminiFunctionDeclaration } from "./gemini";
 
 type Args = Record<string, unknown>;
@@ -47,7 +48,7 @@ export function cleanCart(raw: unknown): AssistantCartLine[] {
   const out: AssistantCartLine[] = [];
   for (const r of raw.slice(0, 30)) {
     const o = (r ?? {}) as Record<string, unknown>;
-    const productId = str(o.productId, 80);
+    const productId = str(o.productId, 160);
     const volumeLabel = str(o.volumeLabel, 60);
     const quantity = qty(o.quantity, 0);
     if (!productId || !volumeLabel || quantity <= 0) continue;
@@ -139,14 +140,36 @@ async function loadProducts(ids: string[]): Promise<Map<string, ProductInfo>> {
   return new Map(rows.map((p) => [p.id, p]));
 }
 
+/**
+ * Produit désigné par l'IA : identifiant attendu, mais elle donne parfois le code Chogan, le lien
+ * (/produits/slug), le slug ou le nom. Renvoie l'identifiant, ou null.
+ */
+export async function resolveProductRef(ref: string): Promise<string | null> {
+  const r = ref.trim().replace(/^\/?produits\//, "").slice(0, 160);
+  if (!r) return null;
+  const byId = await prisma.product.findUnique({ where: { id: r }, select: { id: true } });
+  if (byId) return byId.id;
+  const other = await prisma.product.findFirst({
+    where: { OR: [{ slug: r }, { choganCode: { equals: r, mode: "insensitive" } }, { name: { equals: r, mode: "insensitive" } }] },
+    select: { id: true },
+  });
+  return other?.id ?? null;
+}
+
+async function resolveLines(lines: AssistantCartLine[]): Promise<AssistantCartLine[]> {
+  return Promise.all(lines.map(async (l) => ({ ...l, productId: (await resolveProductRef(l.productId)) ?? l.productId })));
+}
+
 const stockOf = (p: ProductInfo, format: string) => (p.variants.length ? p.variants.find((v) => v.volumeLabel === format)?.stock ?? 0 : p.stock);
 
 /** Ajout ou modification d'une ligne, validés sur le catalogue ; le panier de travail est mis à jour. */
 export async function changeCart(ctx: ShopCartContext, op: "add" | "set", args: Args): Promise<Record<string, unknown>> {
-  const productId = str(args.produitId, 80);
+  const ref = str(args.produitId, 160);
   const format = str(args.format, 60);
   const quantity = qty(args.quantite, op === "add" ? 1 : 0);
-  if (!productId || !format) return { erreur: "Précisez le produit et le format exacts." };
+  if (!ref || !format) return { erreur: "Précisez le produit et le format exacts." };
+  const productId = (await resolveProductRef(ref)) ?? ref;
+  if (isUnsoldFormat(format)) return { erreur: `Le format « ${format} » n'est pas vendu sur le site : proposez un autre format (30 ml, 70 ml…).` };
   if (ctx.actions.length >= 10) return { erreur: "Trop de changements d'un coup : invitez le client à vérifier son panier." };
   const inCart = ctx.cart.find((l) => l.productId === productId && l.volumeLabel === format);
   if (op === "set" && quantity <= 0) {
@@ -182,13 +205,13 @@ async function priceLines(lines: AssistantCartLine[]) {
     const stock = p ? stockOf(p, l.volumeLabel) : 0;
     return {
       produitId: l.productId,
-      produit: p?.name ?? l.name ?? "Produit retiré du catalogue",
+      produit: p?.name ?? l.name ?? l.productId,
       format: l.volumeLabel,
       quantite: l.quantity,
       prixUnitaire: price,
       sousTotal: price ? price * l.quantity : 0,
-      disponible: !!price && stock >= l.quantity,
-      disponibilite: !price ? "plus en vente" : stock <= 0 ? "en cours de commande (à réserver depuis la fiche)" : stock < l.quantity ? `il n'en reste que ${stock}` : "en stock",
+      disponible: !!price && stock >= l.quantity && !isUnsoldFormat(l.volumeLabel),
+      disponibilite: !p ? "produit introuvable : vérifie l'identifiant avec rechercher_produits" : !price ? "format introuvable pour ce produit : vérifie le format exact" : isUnsoldFormat(l.volumeLabel) ? "format non vendu sur le site" : stock <= 0 ? "en cours de commande (à réserver depuis la fiche)" : stock < l.quantity ? `il n'en reste que ${stock}` : "en stock",
       lien: p ? `/produits/${p.slug}` : null,
     };
   });
@@ -204,7 +227,7 @@ export async function quoteCart(ctx: ShopCartContext, args: Args) {
   const selection = Array.isArray(args.articles) && args.articles.length
     ? cleanCart((args.articles as Args[]).map((a) => ({ productId: a.produitId, volumeLabel: a.format, quantity: a.quantite ?? 1 })))
     : null;
-  const lines = selection ?? ctx.cart;
+  const lines = selection ? await resolveLines(selection) : ctx.cart;
   if (!lines.length) return { panierVide: true, message: "Le panier est vide." };
   const priced = await priceLines(lines);
   const products = priced.reduce((s, l) => s + l.sousTotal, 0);
@@ -319,4 +342,21 @@ export async function runShopCartTool(ctx: ShopCartContext, name: string, args: 
     console.error("[assistant boutique] panier", name, e);
     return { erreur: "opération impossible pour le moment" };
   }
+}
+
+const MONEY_KEYS = new Set(["prix", "prixUnitaire", "sousTotal", "totalProduits", "totalAPayer", "frais", "total", "montant", "remise", "fraisLivraison", "prixDuCoffret"]);
+
+/**
+ * Version anglaise (GMD) ou arabe (MRU) : ajoute à côté de chaque montant en FCFA son affichage dans
+ * la monnaie du visiteur (« prixAffiche »), calculé ici et non par l'IA.
+ */
+export function withDisplayPrices<T>(value: T, format: (xof: number) => string): T {
+  if (Array.isArray(value)) return value.map((v) => withDisplayPrices(v, format)) as T;
+  if (!value || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    out[k] = withDisplayPrices(v, format);
+    if (MONEY_KEYS.has(k) && typeof v === "number" && Number.isFinite(v)) out[`${k}Affiche`] = format(v);
+  }
+  return out as T;
 }
