@@ -52,8 +52,12 @@ Variables d'environnement principales (`.env`, jamais commité) :
 | `WHATSAPP_*` | envoi WhatsApp (voir `docs/whatsapp-api-config.md`) |
 | `WAVE_PAYOUT_API_KEY` | versement des commissions sur Wave (clé « Payout » Wave Business) |
 | `GOOGLE_AI_API_KEY` | IA Gemini : assistant du back-office (`/admin/assistant`) et recherche en langage naturel (clé gratuite sur aistudio.google.com) |
+| `AI_PROVIDER`, `AI_API_KEY` | fournisseur IA alternatif compatible OpenAI : DeepSeek, Mistral, OpenAI, OpenRouter ou Groq ; Gemini peut servir de secours |
 | `NEXT_PUBLIC_META_PIXEL_ID` | Identifiant du Pixel Meta (facultatif). Alimente PageView, ViewContent, AddToCart, InitiateCheckout et Purchase ; flux catalogue public à déclarer dans Meta Commerce Manager : `/api/meta/catalog`. |
 | `GEMINI_MODEL` | modèle Gemini (facultatif, défaut `gemini-flash-latest`) |
+
+Pour lancer une base PostgreSQL locale isolée pour les tests et configurer un fournisseur IA en
+développement, voir [docs/local-database-and-ai.md](docs/local-database-and-ai.md).
 
 L’intégration directe Orange Money Kwingo 2 (encaissements et versements Cash-In) reste désactivée
 jusqu’à validation de la documentation technique et des identifiants de production. Le paiement

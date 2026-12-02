@@ -4,9 +4,10 @@ import { headers } from "next/headers";
 import { clientIpFromHeaders, rateLimit } from "@/lib/rate-limit";
 import { geminiConfigured, GeminiError } from "@/lib/ai/gemini";
 import { runChat, type ChatMessage } from "@/lib/ai/assistant";
-import { runShopTool, SHOP_TOOLS, shopSystemPrompt } from "@/lib/ai/shop-assistant";
+import { runShopTool, SHOP_WEB_TOOLS, shopSystemPrompt } from "@/lib/ai/shop-assistant";
+import type { AssistantCartAction } from "@/lib/assistant-client";
 
-export type ShopAssistantResult = { ok: true; text: string } | { ok: false; error: string };
+export type ShopAssistantResult = { ok: true; text: string; cartActions?: AssistantCartAction[] } | { ok: false; error: string };
 
 const OFFLINE = "La conseillère virtuelle n'est pas disponible pour le moment : écrivez-nous sur WhatsApp, nous vous répondons vite.";
 
@@ -25,8 +26,21 @@ export async function askShopAssistant(history: ChatMessage[]): Promise<ShopAssi
   }
 
   try {
-    const answer = await runChat({ system: shopSystemPrompt(), tools: SHOP_TOOLS, exec: runShopTool, history, thinking: "minimal" });
-    return { ok: true, text: answer.text };
+    const cartActions: AssistantCartAction[] = [];
+    const answer = await runChat({
+      system: shopSystemPrompt(),
+      tools: SHOP_WEB_TOOLS,
+      exec: async (name, args) => {
+        const result = await runShopTool(name, args);
+        const payload = result.resultat && typeof result.resultat === "object" ? result.resultat as Record<string, unknown> : null;
+        const action = payload?.actionPanier as AssistantCartAction | undefined;
+        if (name === "ajouter_au_panier" && action && cartActions.length < 4) cartActions.push(action);
+        return result;
+      },
+      history,
+      thinking: "minimal",
+    });
+    return { ok: true, text: answer.text, ...(cartActions.length ? { cartActions } : {}) };
   } catch (e) {
     console.error("[assistant boutique]", e);
     const timeout = e instanceof Error && e.name === "TimeoutError";

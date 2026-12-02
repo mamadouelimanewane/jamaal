@@ -40,6 +40,16 @@ test("les consignes cadrent la conseillère", () => {
   assert.match(p, /mot de passe/);
 });
 
+test("les consignes couvrent les tournures sénégalaises, le budget et le consentement panier", () => {
+  const p = shopSystemPrompt();
+  assert.match(p, /français parlé au Sénégal/);
+  assert.match(p, /budgetMaxFCFA/);
+  assert.match(p, /budgetCibleFCFA/);
+  assert.match(p, /sama jabar/);
+  assert.match(p, /Mets-moi celui-là/);
+  assert.match(p, /ne confirment pas encore l'ajout au panier/);
+});
+
 test("boucle boutique : outil appelé puis réponse", async () => {
   const seen: GeminiRequest[] = [];
   const replies: GeminiContent[] = [

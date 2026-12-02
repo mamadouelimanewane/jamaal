@@ -1,6 +1,8 @@
 import type { ChatMessage } from "@/lib/ai/assistant";
+import type { CartItem } from "@/lib/cart-store";
 
-export type AssistantReply = { ok: true; text: string } | { ok: false; error: string };
+export type AssistantCartAction = { item: Omit<CartItem, "quantity">; quantity: number };
+export type AssistantReply = { ok: true; text: string; cartActions?: AssistantCartAction[] } | { ok: false; error: string };
 
 /**
  * Envoie la conversation à l'assistant (route /api/assistant/…). Un réseau mobile qui coupe

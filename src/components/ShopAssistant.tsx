@@ -1,11 +1,12 @@
 "use client";
 
-import { useT, useSiteWhatsApp } from "@/components/i18n/LocaleProvider";
+import { useT, useSiteWhatsApp, usePrice } from "@/components/i18n/LocaleProvider";
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import { Loader2, RotateCcw, SendHorizontal, Sparkles, X } from "lucide-react";
-import { askAssistantApi } from "@/lib/assistant-client";
+import { Loader2, RotateCcw, SendHorizontal, ShoppingBag, Sparkles, X } from "lucide-react";
+import { askAssistantApi, type AssistantCartAction } from "@/lib/assistant-client";
 import type { ChatMessage } from "@/lib/ai/assistant";
+import { useCartStore } from "@/lib/cart-store";
 import { ChatMarkdown } from "@/components/ChatMarkdown";
 import { whatsappLink } from "@/lib/contact";
 
@@ -20,15 +21,18 @@ const SUGGESTIONS = [
 
 const STORAGE_KEY = "jamaal_conseil_v1";
 const WELCOME =
-  "Bonjour et bienvenue chez JAMAAL ! Je peux vous conseiller un parfum, vérifier un prix ou une disponibilité, expliquer la livraison et le paiement, ou suivre votre commande. Que cherchez-vous ?";
+  "Bonjour et bienvenue chez JAMAAL ! Décrivez-moi ce que vous cherchez : senteur, budget, occasion, personne à qui l'offrir ou produit déjà aimé. Je peux vous conseiller, comparer des produits du catalogue, puis préparer votre panier.";
+
+type AssistantUiMessage = ChatMessage & { cartActions?: AssistantCartAction[]; addedCartActions?: string[] };
 
 /** Conseillère virtuelle de la boutique : bulle flottante au-dessus du bouton WhatsApp. */
 export function ShopAssistant() {
   const tr = useT();
+  const formatPrice = usePrice();
   const siteWa = useSiteWhatsApp();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<AssistantUiMessage[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,12 +44,12 @@ export function ShopAssistant() {
     try {
       const saved = sessionStorage.getItem(STORAGE_KEY);
       // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture unique du stockage du navigateur
-      if (saved) setMessages(JSON.parse(saved) as ChatMessage[]);
+      if (saved) setMessages(JSON.parse(saved) as AssistantUiMessage[]);
     } catch {}
   }, []);
   useEffect(() => {
     try {
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-30)));
+      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-30).map(({ role, text }) => ({ role, text }))));
     } catch {}
     if (open) bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, loading, open]);
@@ -63,14 +67,14 @@ export function ShopAssistant() {
   async function send(question: string) {
     const q = question.trim();
     if (!q || loading) return;
-    const next: ChatMessage[] = [...messages, { role: "user", text: q.slice(0, 1000) }];
+    const next: AssistantUiMessage[] = [...messages, { role: "user", text: q.slice(0, 1000) }];
     setMessages(next);
     setInput("");
     setError(null);
     setLoading(true);
     try {
       const res = await askAssistantApi("/api/assistant/boutique", next);
-      if (res.ok) setMessages([...next, { role: "assistant", text: res.text }]);
+      if (res.ok) setMessages([...next, { role: "assistant", text: res.text, ...(res.cartActions?.length ? { cartActions: res.cartActions } : {}) }]);
       else setError(res.error);
     } catch {
       setError("Connexion perdue, réessayez.");
@@ -83,6 +87,16 @@ export function ShopAssistant() {
   const onNavigate = () => {
     if (window.matchMedia("(max-width: 639px)").matches) setOpen(false);
   };
+
+  function addSuggestedItem(messageIndex: number, actionIndex: number, action: AssistantCartAction) {
+    useCartStore.getState().addItem(action.item, action.quantity);
+    setOpen(false);
+    const key = `${action.item.productId}|${action.item.volumeLabel}`;
+    setMessages((current) => current.map((message, index) => index !== messageIndex ? message : {
+      ...message,
+      addedCartActions: [...new Set([...(message.addedCartActions ?? []), `${actionIndex}:${key}`])],
+    }));
+  }
 
   // Page de connexion des revendeurs : rien par-dessus le formulaire.
   if (pathname?.startsWith("/espace-revendeur")) return null;
@@ -152,16 +166,30 @@ export function ShopAssistant() {
               </div>
             )}
             {messages.map((m, i) => (
-              <div key={i} className={m.role === "user" ? "flex justify-end" : "flex justify-start"}>
-                <div
-                  className={
-                    m.role === "user"
-                      ? "max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-conseil px-4 py-2.5 text-sm text-white"
-                      : "max-w-[92%] rounded-2xl rounded-tl-sm bg-white px-4 py-2.5 text-sm leading-relaxed text-navy shadow-sm"
-                  }
-                >
-                  {m.role === "user" ? m.text : <ChatMarkdown text={m.text} onNavigate={onNavigate} linkClassName="font-semibold text-conseil-dark underline underline-offset-2" />}
+              <div key={i} className="space-y-2">
+                <div className={m.role === "user" ? "flex justify-end" : "flex justify-start"}>
+                  <div
+                    className={
+                      m.role === "user"
+                        ? "max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-conseil px-4 py-2.5 text-sm text-white"
+                        : "max-w-[92%] rounded-2xl rounded-tl-sm bg-white px-4 py-2.5 text-sm leading-relaxed text-navy shadow-sm"
+                    }
+                  >
+                    {m.role === "user" ? m.text : <ChatMarkdown text={m.text} onNavigate={onNavigate} linkClassName="font-semibold text-conseil-dark underline underline-offset-2" />}
+                  </div>
                 </div>
+                {m.role === "assistant" && m.cartActions?.map((action, actionIndex) => {
+                  const actionKey = `${actionIndex}:${action.item.productId}|${action.item.volumeLabel}`;
+                  const added = m.addedCartActions?.includes(actionKey) ?? false;
+                  return <div key={actionKey} className="ml-1 max-w-[92%] rounded-2xl border border-conseil/25 bg-white p-3 shadow-sm">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-conseil-dark">{tr("Proposition pour votre panier")}</p>
+                    <p className="mt-1 text-sm font-semibold text-navy">{action.item.name}</p>
+                    <p className="text-xs text-navy/65">{action.quantity} × {action.item.volumeLabel} · {formatPrice(action.item.price * action.quantity)}</p>
+                    <button type="button" disabled={added} onClick={() => addSuggestedItem(i, actionIndex, action)} className="mt-2 inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-full bg-navy px-3 py-2 text-xs font-semibold text-white disabled:bg-emerald-700">
+                      <ShoppingBag size={15} /> {added ? tr("Ajouté à votre panier") : tr("Ajouter au panier")}
+                    </button>
+                  </div>;
+                })}
               </div>
             ))}
             {loading && (
