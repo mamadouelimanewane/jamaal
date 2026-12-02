@@ -25,3 +25,15 @@ test("le guide couvre wolof, montants en dërëm, adresses et SMS, dans les deux
   assert.ok(shopSystemPrompt().includes("ñaari junni"));
   assert.ok(whatsappSystemPrompt({ phone: "221770000000", origin: "https://www.jamaal.sn" }).includes("ñaari junni"));
 });
+
+import { REPLY_LANGUAGE_RULE, WOLOF_REPLIES } from "../ai/senegal-lexicon";
+
+test("wolof suspendu : les conseillères comprennent le wolof mais répondent en français", () => {
+  assert.equal(WOLOF_REPLIES, false);
+  assert.match(REPLY_LANGUAGE_RULE, /tu réponds en français/);
+  assert.ok(shopSystemPrompt().includes(REPLY_LANGUAGE_RULE));
+  const wa = whatsappSystemPrompt({ phone: "221770000000", origin: "https://www.jamaal.sn" });
+  assert.ok(wa.includes(REPLY_LANGUAGE_RULE));
+  assert.ok(!/réponds en wolof/.test(wa));
+  assert.ok(!wa.includes("en français ou en wolof"));
+});

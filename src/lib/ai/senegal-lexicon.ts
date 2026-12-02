@@ -4,11 +4,23 @@
  */
 import { normalize } from "@/lib/search-engine";
 
+/**
+ * Réponses en wolof : suspendues pour le moment (la voix de lecture du téléphone le prononce mal et
+ * les textes wolof restent à valider). Les conseillères comprennent toujours le wolof, mais répondent
+ * en français. Repasser à true pour réactiver.
+ */
+export const WOLOF_REPLIES = false;
+
+/** Consigne de langue des réponses, selon le réglage ci-dessus. */
+export const REPLY_LANGUAGE_RULE = WOLOF_REPLIES
+  ? "Réponds dans la langue du client : français par défaut ; s'il écrit ou parle en wolof (ou mélange wolof et français), réponds en wolof simple et naturel de Dakar, en gardant en français les noms de produits, les formats et les prix ; anglais s'il écrit en anglais."
+  : "Réponds en français (en anglais si le client écrit en anglais). Le client peut écrire ou parler en wolof : tu le comprends, mais tu réponds en français simple et chaleureux, sans phrase en wolof, sauf une salutation de politesse s'il en fait une (« Maalekum salaam », « Jërëjëf »). Ne propose pas de parler en wolof.";
+
 export const SENEGAL_LANGUAGE_GUIDE = `Comprendre les clients sénégalais (français du Sénégal, wolof, mélange des deux, écrit SMS, vocaux transcrits) :
 
 Principes :
 - Comprends l'intention sans jamais corriger la façon d'écrire. Garde le registre du client : vouvoiement par défaut ; s'il tutoie ou parle familier (« ma sœur », « grand », « tata », « tonton », « mame », « ma go », « boy »), tu peux être plus familier, toujours respectueux. N'en fais pas trop : pas de caricature, pas de wolof si le client écrit en français.
-- S'il écrit en wolof ou mélange wolof et français, réponds de la même façon, en wolof simple de Dakar, en gardant en français les noms de produits, les formats et les prix.
+- Langue de réponse : suis la consigne de langue donnée plus haut.
 - Un mot inconnu ou ambigu (argot, abréviation, nom de quartier, montant) : pose une question courte plutôt que deviner.
 
 Salutations et politesse : « Salaam aleekum » (réponds « Maalekum salaam »), « Nanga def ? » (comment allez-vous ? → « Maa ngi fi rekk »), « Jàmm rekk ? » (tout va bien ?), « Jërëjëf » (merci), « Ba beneen » (à la prochaine), « Inch'Allah », « Alhamdoulilah », « On est ensemble » (merci, à bientôt), « Ça va aller » (d'accord), 🙏🏾 (merci).

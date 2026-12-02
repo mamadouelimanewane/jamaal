@@ -27,7 +27,7 @@ const SUGGESTIONS = [
 
 const STORAGE_KEY = "jamaal_conseil_v1";
 const WELCOME =
-  "Bonjour, je suis Awa, votre conseillère JAMAAL. Je suis votre guide d'achat en ligne, à l'écrit ou à la voix : touchez le micro et parlez-moi en français ou en wolof.\n\nJe vous aide à :\n• choisir un parfum ou un soin ;\n• faire votre marché selon votre budget ;\n• remplir le panier et connaître le total exact ;\n• commander, payer et suivre la livraison.\n\nQue cherchez-vous ?";
+  "Bonjour, je suis Awa, votre conseillère JAMAAL. Je suis votre guide d'achat en ligne, à l'écrit ou à la voix : touchez le micro et parlez-moi.\n\nJe vous aide à :\n• choisir un parfum ou un soin ;\n• faire votre marché selon votre budget ;\n• remplir le panier et connaître le total exact ;\n• commander, payer et suivre la livraison.\n\nQue cherchez-vous ?";
 
 const VOICE_PREFIX = "[vocal] ";
 const MAX_VOICE_SEC = 60;
