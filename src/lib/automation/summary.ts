@@ -5,8 +5,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { getStockRows } from "@/lib/inventory-report";
-import { WHATSAPP_CONTACTS } from "@/lib/contact";
-import { isWhatsAppReady, sendWhatsApp } from "@/lib/whatsapp";
+import { adminWhatsAppRecipients, isWhatsAppReady, sendWhatsApp } from "@/lib/whatsapp";
 import { automationEnabled, claimAutomation } from "@/lib/automation-settings";
 
 const fcfa = (n: number) => `${Math.round(n).toLocaleString("fr-FR").replace(/ | /g, " ")} FCFA`;
@@ -76,12 +75,45 @@ export async function dailyFigures(origin: string, now = new Date()): Promise<Da
   };
 }
 
-/** Envoie le résumé une fois par jour (clé datée) ; renvoie le texte envoyé, ou la raison. */
+/**
+ * Envoie le résumé du soir une fois par jour :
+ * 1) dans la cloche de notifications du backoffice pour tous les comptes ADMIN actifs ;
+ * 2) sur WhatsApp (kind: "resume") aux administrateurs ayant un numéro mobile renseigné (hors numéro API Cloud).
+ */
 export async function sendDailySummary(origin: string, now = new Date()): Promise<string> {
   if (!(await automationEnabled("summary"))) return "désactivé";
-  if (!(await isWhatsAppReady())) return "WhatsApp non configuré : résumé non envoyé";
+  const [waReady, waRecipients, adminUsers] = await Promise.all([
+    isWhatsAppReady(),
+    adminWhatsAppRecipients(),
+    prisma.user
+      .findMany({ where: { role: "ADMIN", active: true }, select: { id: true }, take: 25 })
+      .catch(() => []),
+  ]);
+  if (adminUsers.length === 0 && (!waReady || waRecipients.length === 0)) {
+    return "aucun administrateur actif à notifier";
+  }
   if (!(await claimAutomation(`resume:${now.toISOString().slice(0, 10)}`))) return "déjà envoyé aujourd'hui";
-  const text = summaryText(await dailyFigures(origin, now));
-  for (const c of WHATSAPP_CONTACTS) await sendWhatsApp({ to: c.number, text, kind: "resume" });
+
+  const figures = await dailyFigures(origin, now);
+  const text = summaryText(figures);
+
+  if (adminUsers.length > 0) {
+    await prisma.notification
+      .createMany({
+        data: adminUsers.map((u) => ({
+          userId: u.id,
+          title: `Résumé du soir (${figures.date})`,
+          message: text.slice(0, 1500),
+        })),
+      })
+      .catch((e) => console.error("[résumé] notifications backoffice", e));
+  }
+
+  if (waReady && waRecipients.length > 0) {
+    for (const admin of waRecipients) {
+      await sendWhatsApp({ to: admin.phone, recipientName: admin.name, text, kind: "resume" });
+    }
+  }
+
   return text;
 }

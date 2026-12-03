@@ -178,41 +178,54 @@ function later(task: () => Promise<unknown>) {
   }
 }
 
+/**
+ * Retourne la liste dédoublonnée des administrateurs actifs ayant un numéro mobile renseigné,
+ * en excluant strictement le numéro Business de l'API Cloud (+221 71 180 09 09).
+ */
+export async function adminWhatsAppRecipients(): Promise<{ phone: string; name: string | null }[]> {
+  const businessTails = new Set([
+    "711800909",
+    ...WHATSAPP_CONTACTS.map((c) => c.number.replace(/\D/g, "").slice(-9)),
+  ]);
+  const targets = new Map<string, { phone: string; name: string | null }>();
+
+  const admins = await prisma.user
+    .findMany({
+      where: { role: "ADMIN", active: true, phone: { not: null } },
+      select: { phone: true, name: true },
+      take: 25,
+    })
+    .catch(() => []);
+
+  for (const a of admins) {
+    if (!a.phone) continue;
+    const p = canonicalizePhone(a.phone);
+    const tail = p.replace(/\D/g, "").slice(-9);
+    if (p.length >= 8 && tail.length >= 7 && !businessTails.has(tail)) {
+      targets.set(tail, { phone: p, name: a.name ?? null });
+    }
+  }
+
+  const envAdmins = (process.env.WHATSAPP_ADMIN_NUMBERS ?? process.env.ADMIN_WHATSAPP_NUMBERS ?? "")
+    .split(/[,;\s]+/)
+    .map((s) => canonicalizePhone(s))
+    .filter((p) => p.length >= 8);
+  for (const p of envAdmins) {
+    const tail = p.replace(/\D/g, "").slice(-9);
+    if (tail.length >= 7 && !businessTails.has(tail) && !targets.has(tail)) {
+      targets.set(tail, { phone: p, name: null });
+    }
+  }
+
+  return Array.from(targets.values());
+}
+
 /** Prévient l'équipe (numéros des administrateurs actifs, jamais le numéro Business émetteur +221 71 180 09 09 lui-même). */
 export function notifyTeamWhatsApp(text: string) {
   later(async () => {
-    const businessTails = new Set(WHATSAPP_CONTACTS.map((c) => c.number.replace(/\D/g, "").slice(-9)));
-    const targets = new Map<string, string>();
-
-    const envAdmins = (process.env.WHATSAPP_ADMIN_NUMBERS ?? process.env.ADMIN_WHATSAPP_NUMBERS ?? "")
-      .split(/[,;\s]+/)
-      .map((s) => canonicalizePhone(s))
-      .filter((p) => p.length >= 8);
-    for (const p of envAdmins) {
-      const tail = p.slice(-9);
-      if (!businessTails.has(tail)) targets.set(tail, p);
-    }
-
-    if (targets.size === 0) {
-      const admins = await prisma.user
-        .findMany({
-          where: { role: "ADMIN", active: true, phone: { not: null } },
-          select: { phone: true },
-          take: 10,
-        })
-        .catch(() => []);
-      for (const a of admins) {
-        if (!a.phone) continue;
-        const p = canonicalizePhone(a.phone);
-        const tail = p.slice(-9);
-        if (p.length >= 8 && !businessTails.has(tail)) {
-          targets.set(tail, p);
-        }
-      }
-    }
-
-    for (const phone of targets.values()) {
-      await sendWhatsApp({ to: phone, text, kind: "team" });
+    const recipients = await adminWhatsAppRecipients();
+    for (const r of recipients) {
+      await sendWhatsApp({ to: r.phone, recipientName: r.name, text, kind: "team" });
     }
   });
 }
