@@ -276,7 +276,7 @@ export async function readMedia(media: { data: Uint8Array; mimeType: string }, k
       ? "Transcris fidèlement ce message vocal d'un client sénégalais d'une boutique de parfums et cosmétiques (Chogan). Il peut parler français, wolof, anglais, ou mélanger wolof et français. Écris le wolof tel qu'on l'écrit à Dakar (ex. « Dama bëgg », « ñaata la ? », « indil ma ko »), puis ajoute la traduction française entre parenthèses. Garde tels quels les noms de produits et de parfums (Aqua Soul, Sauvage…), les formats (30 ml, 70 ml), les quantités, prix et quartiers (Parcelles, Sacré-Cœur, Almadies…). Réponds uniquement par la transcription."
       : "Un client d'une boutique de parfums et cosmétiques envoie cette photo. Décris en une ou deux phrases ce qu'on voit (produit, marque et nom lisibles sur l'étiquette, couleur, type de produit) pour retrouver un produit équivalent. Réponds uniquement par la description.";
   // Noms propres attendus (boutique, conseillère, produits) : écrits correctement dans la transcription.
-  const prompt = vocabulary ? `${base}\nNoms à écrire exactement ainsi s'ils sont prononcés : ${vocabulary.slice(0, 4000)}` : base;
+  const prompt = vocabulary ? `${base}\nTranscris tout le message. Orthographe de quelques noms, s'ils sont prononcés : ${vocabulary.slice(0, 400)}.` : base;
   const reply = await generateContent({
     // Vocal et photo : modèle qui lit l'audio et les images (Gemini en priorité, DeepSeek ne lit ni l'un ni l'autre).
     vision: true,
