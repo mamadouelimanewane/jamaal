@@ -13,6 +13,9 @@ import { getRateFor } from "@/lib/fx";
 import { getSiteUrl } from "@/lib/site-url";
 import { shopLook } from "@/lib/shop/themes";
 import { ShopTracker } from "@/components/shop/ShopTracker";
+import { ShopAssistant } from "@/components/ShopAssistant";
+import { LocaleProvider } from "@/components/i18n/LocaleProvider";
+import { geminiConfigured } from "@/lib/ai/gemini";
 import "./shop.css";
 
 type Props = { params: Promise<{ slug: string }>; searchParams: Promise<{ lang?: string }> };
@@ -101,7 +104,8 @@ export default async function ConsultantShopPage({ params, searchParams }: Props
   const home = shopLanguageForNumber(c.whatsapp);
   const switchTo = SWITCH.filter((o) => o.lang === "fr" || o.lang === home || o.lang === lang);
   const t = translator(lang);
-  const price = priceIn(lang, t, await getRateFor(lang));
+  const rate = await getRateFor(lang);
+  const price = priceIn(lang, t, rate);
   const ref = `?ref=${c.slug}`;
   // Liens vers le site : version de la même langue (/ar/…, /en/…).
   const site = lang === "fr" ? "" : `/${lang}`;
@@ -177,6 +181,12 @@ export default async function ConsultantShopPage({ params, searchParams }: Props
   return (
     <div className="sh-root min-h-screen" lang={lang} dir={ar ? "rtl" : "ltr"} style={look.vars as CSSProperties}>
       <ShopTracker slug={c.slug} />
+      {/* Jamila, la conseillère vocale et écrite, au nom de la boutique : commandes rattachées au revendeur. */}
+      {geminiConfigured() && (
+        <LocaleProvider locale={lang} rate={rate}>
+          <ShopAssistant shop={{ slug: c.slug, name: first, whatsappUrl: shopWhatsAppLink(c.whatsapp, t("Bonjour {v0}, je viens de votre boutique JAMAAL.", { v0: first })) }} />
+        </LocaleProvider>
+      )}
       <p className="sh-band px-4 py-2.5 text-center text-[11px] uppercase tracking-[0.14em] sm:text-xs">
         {t("Conseil et commande sur WhatsApp · Paiement Wave, Orange Money ou à la livraison")}
         {switchTo.length > 1 && (

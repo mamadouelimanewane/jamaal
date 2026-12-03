@@ -163,3 +163,11 @@ test("voix de Jamila : réponse lue par morceaux, le premier court pour démarre
   assert.equal(c.join(" "), t);
   assert.deepEqual(speechChunks("Oui."), ["Oui."]);
 });
+
+test("boutique d'un revendeur : Jamila accueille en son nom et renvoie vers son WhatsApp", () => {
+  const p = shopSystemPrompt(new Date(), "fr", { name: "Aïssatou", city: "Dakar", whatsappUrl: "https://wa.me/221770000000" });
+  assert.match(p, /boutique de Aïssatou/);
+  assert.match(p, /rattachées à Aïssatou/);
+  assert.match(p, /wa\.me\/221770000000/);
+  assert.doesNotMatch(shopSystemPrompt(), /Boutique d'un revendeur/);
+});

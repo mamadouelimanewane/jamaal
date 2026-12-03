@@ -1291,4 +1291,6 @@ export const AR: Record<string, string> = {
   "Écrivez, ou maintenez le micro pour parler…": "اكتب، أو اضغط مطولًا على الميكروفون للتحدث…",
   "Annuler": "إلغاء",
   "Commande passée": "تم تقديم الطلب",
+  "Vous êtes dans la boutique de {v0}.": "أنت في متجر {v0}.",
+  "Bonjour {v0}, je viens de votre boutique JAMAAL.": "مرحبًا {v0}، أتواصل معك من متجرك على JAMAAL.",
 };

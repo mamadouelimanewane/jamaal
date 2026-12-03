@@ -25,7 +25,7 @@ const SUGGESTIONS = [
   "Comment réserver un produit en commande ?",
 ];
 
-const STORAGE_KEY = "jamaal_conseil_v1";
+const STORAGE_BASE = "jamaal_conseil_v1";
 const WELCOME =
   "Bonjour, je suis Jamila, votre conseillère JAMAAL. Je suis votre guide d'achat en ligne, à l'écrit ou à la voix : maintenez le micro appuyé et parlez-moi, je vous réponds par écrit et à voix haute.\n\nJe vous aide à :\n• choisir un parfum ou un soin ;\n• faire votre marché selon votre budget ;\n• remplir le panier et connaître le total exact ;\n• commander, payer et suivre la livraison.\n\nQue cherchez-vous ?";
 
@@ -45,11 +45,17 @@ type AssistantUiMessage = ChatMessage & {
 };
 
 /** Conseillère virtuelle de la boutique : bulle flottante au-dessus du bouton WhatsApp. */
-export function ShopAssistant() {
+/** Boutique d'un revendeur (/c/<slug>) : Jamila y accueille au nom du revendeur et lui rattache les commandes. */
+export type ShopAssistantShop = { slug: string; name: string; whatsappUrl: string | null };
+
+export function ShopAssistant({ shop }: { shop?: ShopAssistantShop } = {}) {
   const tr = useT();
   const locale = useLocale();
   const formatPrice = usePrice();
   const siteWa = useSiteWhatsApp();
+  // Conversation propre à chaque boutique de revendeur (le contexte et le revendeur diffèrent).
+  const STORAGE_KEY = shop ? `${STORAGE_BASE}:${shop.slug}` : STORAGE_BASE;
+  const contactUrl = shop?.whatsappUrl ?? whatsappLink(siteWa.number);
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<AssistantUiMessage[]>([]);
@@ -77,13 +83,13 @@ export function ShopAssistant() {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture unique du stockage du navigateur
       if (saved) setMessages(JSON.parse(saved) as AssistantUiMessage[]);
     } catch {}
-  }, []);
+  }, [STORAGE_KEY]);
   useEffect(() => {
     try {
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-30).map(({ role, text, order }) => ({ role, text, ...(order ? { order } : {}) }))));
     } catch {}
     if (open && (messages.length || loading)) bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages, loading, open]);
+  }, [messages, loading, open, STORAGE_KEY]);
   useEffect(() => {
     if (!open) return;
     const t = setTimeout(() => inputRef.current?.focus(), 120);
@@ -318,7 +324,7 @@ export function ShopAssistant() {
     try {
       const cart = useCartStore.getState().items.map((i) => ({ productId: i.productId, volumeLabel: i.volumeLabel, quantity: i.quantity, name: i.name }));
       const history = next.map(({ role, text }) => ({ role, text }));
-      const res = await askAssistantApi("/api/assistant/boutique", history, fetch, { cart, locale });
+      const res = await askAssistantApi("/api/assistant/boutique", history, fetch, { cart, locale, ...(shop ? { ref: shop.slug } : {}) });
       if (res.ok) {
         const before = useCartStore.getState().items;
         if (res.cartActions?.length) applyCartActions(res.cartActions);
@@ -377,7 +383,7 @@ export function ShopAssistant() {
           type="button"
           onClick={() => setOpen(true)}
           aria-label={tr("Ouvrir la conseillère JAMAAL")}
-          className="fixed bottom-[5.5rem] right-5 z-40 flex h-14 items-center gap-2 rounded-full bg-conseil pl-1.5 pr-5 text-white shadow-lg shadow-conseil/30 transition hover:scale-105"
+          className={`fixed ${shop ? "bottom-5" : "bottom-[5.5rem]"} right-5 z-40 flex h-14 items-center gap-2 rounded-full bg-conseil pl-1.5 pr-5 text-white shadow-lg shadow-conseil/30 transition hover:scale-105`}
         >
           <ConseillereAvatar size={44} className="rounded-full ring-2 ring-white/70" />
           <span className="text-left leading-tight">
@@ -428,7 +434,10 @@ export function ShopAssistant() {
           <div className="flex-1 space-y-3 overflow-y-auto bg-conseil-light/60 px-4 py-4">
             <div className="flex items-start gap-2">
               <ConseillereAvatar size={30} className="mt-0.5 shrink-0 rounded-full" />
-              <div className="max-w-[88%] whitespace-pre-line rounded-2xl rounded-tl-sm bg-white px-4 py-3 text-sm leading-relaxed text-navy shadow-sm">{tr(WELCOME)}</div>
+              <div className="max-w-[88%] whitespace-pre-line rounded-2xl rounded-tl-sm bg-white px-4 py-3 text-sm leading-relaxed text-navy shadow-sm">
+                {shop && <strong className="mb-2 block">{tr("Vous êtes dans la boutique de {v0}.", { v0: shop.name })}</strong>}
+                {tr(WELCOME)}
+              </div>
             </div>
             {!messages.length && (
               <div className="flex flex-wrap gap-2 pt-1">
@@ -521,7 +530,7 @@ export function ShopAssistant() {
             {error && (
               <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">
                 {tr(error)}{" "}
-                <a href={whatsappLink(siteWa.number)} target="_blank" rel="noopener noreferrer" className="font-semibold underline">
+                <a href={contactUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">
                   WhatsApp
                 </a>
               </p>
@@ -592,7 +601,7 @@ export function ShopAssistant() {
             </div>
             <p className="mt-2 text-center text-[11px] text-navy/55">
               {tr("Assistante IA : vérifiez les informations importantes.")}{" "}
-              <a href={whatsappLink(siteWa.number)} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#1f8f4e] underline">
+              <a href={contactUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#1f8f4e] underline">
                 {tr("Parler à un conseiller")}
               </a>
             </p>

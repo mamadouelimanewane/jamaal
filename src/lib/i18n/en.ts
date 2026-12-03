@@ -1300,4 +1300,6 @@ export const EN: Record<string, string> = {
   "Écrivez, ou maintenez le micro pour parler…": "Type, or hold the microphone to talk…",
   "Annuler": "Cancel",
   "Commande passée": "Order placed",
+  "Vous êtes dans la boutique de {v0}.": "You are in {v0}'s shop.",
+  "Bonjour {v0}, je viens de votre boutique JAMAAL.": "Hello {v0}, I'm coming from your JAMAAL shop.",
 };

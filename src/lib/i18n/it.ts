@@ -1222,4 +1222,6 @@ export const IT: Record<string, string> = {
   "Écrivez, ou maintenez le micro pour parler…": "Scrivi, o tieni premuto il microfono per parlare…",
   "Annuler": "Annulla",
   "Commande passée": "Ordine effettuato",
+  "Vous êtes dans la boutique de {v0}.": "Sei nel negozio di {v0}.",
+  "Bonjour {v0}, je viens de votre boutique JAMAAL.": "Ciao {v0}, vengo dal tuo negozio JAMAAL.",
 };

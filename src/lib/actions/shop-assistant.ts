@@ -3,6 +3,7 @@
 import { cookies, headers } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { REF_COOKIE } from "@/lib/ref";
+import { shopWhatsAppLink } from "@/lib/shop/consultant-shop";
 import { clientIpFromHeaders, rateLimit } from "@/lib/rate-limit";
 import { geminiConfigured, GeminiError } from "@/lib/ai/gemini";
 import { runChat, type ChatMessage } from "@/lib/ai/assistant";
@@ -26,18 +27,21 @@ function withCart(history: ChatMessage[], ctx: ShopCartContext): ChatMessage[] {
   return [...history.slice(0, -1), { ...last, text: `${last.text}\n\n[Panier actuel]\n${lines}\n[/Panier]` }];
 }
 
-/** Revendeur du lien de parrainage du visiteur (cookie), comme au panier. */
-async function refConsultantId(): Promise<string | null> {
-  const slug = (await cookies()).get(REF_COOKIE)?.value?.trim().toLowerCase().slice(0, 60);
-  if (!slug) return null;
-  const c = await prisma.consultant.findFirst({ where: { slug, active: true, archivedAt: null }, select: { id: true } }).catch(() => null);
-  return c?.id ?? null;
+/** Revendeur dont le visiteur consulte la boutique (/c/<slug>), sinon celui de son lien de parrainage (cookie). */
+async function refConsultant(shopSlug?: string): Promise<{ id: string; name: string; city: string; whatsapp: string; onShop: boolean } | null> {
+  const fromShop = shopSlug?.trim().toLowerCase().slice(0, 60);
+  const slug = fromShop || (await cookies()).get(REF_COOKIE)?.value?.trim().toLowerCase().slice(0, 60);
+  if (!slug || !/^[a-z0-9-]{2,60}$/.test(slug)) return null;
+  const c = await prisma.consultant
+    .findFirst({ where: { slug, active: true, archivedAt: null }, select: { id: true, name: true, shopName: true, city: true, whatsapp: true } })
+    .catch(() => null);
+  return c ? { id: c.id, name: c.shopName?.trim() || c.name, city: c.city, whatsapp: c.whatsapp, onShop: !!fromShop } : null;
 }
 
 const OFFLINE = "La conseillère virtuelle n'est pas disponible pour le moment : écrivez-nous sur WhatsApp, nous vous répondons vite.";
 
 /** Question d'un visiteur à l'assistant de la boutique (public, limité par adresse IP). */
-export async function askShopAssistant(history: ChatMessage[], opts: { cart?: unknown; locale?: string } = {}): Promise<ShopAssistantResult> {
+export async function askShopAssistant(history: ChatMessage[], opts: { cart?: unknown; locale?: string; ref?: string } = {}): Promise<ShopAssistantResult> {
   if (!geminiConfigured()) return { ok: false, error: OFFLINE };
   if (!Array.isArray(history) || !history.length || history.length > 40) return { ok: false, error: "Question vide." };
 
@@ -52,10 +56,11 @@ export async function askShopAssistant(history: ChatMessage[], opts: { cart?: un
 
   try {
     let queue: Promise<unknown> = Promise.resolve();
+    const reseller = await refConsultant(opts.ref);
     const locale = ["fr", "it", "ar", "en"].includes(opts.locale ?? "") ? (opts.locale as string) : "fr";
     // Versions anglaise et arabe : montants aussi donnés en GMD / MRU, au taux réglé par l'admin.
     const display = locale === "en" || locale === "ar" ? priceFormatter(locale, await getRateFor(locale)) : null;
-    const ctx: ShopCartContext = { cart: cleanCart(opts.cart), consultantId: await refConsultantId(), locale: locale === "en" ? "en" : "fr", actions: [], order: null };
+    const ctx: ShopCartContext = { cart: cleanCart(opts.cart), consultantId: reseller?.id ?? null, locale: locale === "en" ? "en" : "fr", actions: [], order: null };
     async function execTool(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
       if (!CART_TOOLS.has(name)) return runShopTool(name, args);
       // Les outils d'un même tour partent en parallèle : ceux du panier passent l'un après l'autre.
@@ -64,7 +69,7 @@ export async function askShopAssistant(history: ChatMessage[], opts: { cart?: un
       return run;
     }
     const answer = await runChat({
-      system: shopSystemPrompt(new Date(), locale),
+      system: shopSystemPrompt(new Date(), locale, reseller?.onShop ? { name: reseller.name, city: reseller.city, whatsappUrl: shopWhatsAppLink(reseller.whatsapp, "Bonjour, je viens de votre boutique JAMAAL.") } : null),
       tools: SHOP_WEB_TOOLS,
       exec: async (name, args) => {
         const out = await execTool(name, args);
