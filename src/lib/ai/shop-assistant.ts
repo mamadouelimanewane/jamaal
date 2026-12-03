@@ -18,6 +18,16 @@ import { RESERVATION_LABELS, type ReservationStatus } from "@/lib/reservation";
 import type { GeminiFunctionDeclaration } from "./gemini";
 import { SHOP_CART_TOOLS } from "./shop-cart";
 import { isUnsoldFormat } from "@/lib/price-from";
+import { phoneticMatches } from "./phonetic";
+
+/** Noms des produits (pour rattraper un nom mal transcrit à l'oral), gardés 10 minutes en mémoire. */
+let productNamesCache: { at: number; names: string[] } | null = null;
+async function productNames(): Promise<string[]> {
+  if (productNamesCache && Date.now() - productNamesCache.at < 600_000) return productNamesCache.names;
+  const rows = await prisma.product.findMany({ select: { name: true }, take: 1500 }).catch(() => []);
+  productNamesCache = { at: Date.now(), names: rows.map((r) => r.name) };
+  return productNamesCache.names;
+}
 import { asksSkinLightening, REPLY_LANGUAGE_RULE, SENEGAL_LANGUAGE_GUIDE, senegalSearchTerms } from "./senegal-lexicon";
 
 type Args = Record<string, unknown>;
@@ -141,6 +151,7 @@ async function searchProducts(args: Args) {
   const requestedFormat = fold(str(args.formatSouhaite, 40));
   const requestedType = fold(type);
   const requestedGender = fold(gender || (requestedType.includes("homme") ? "homme" : requestedType.includes("femme") ? "femme" : requestedType.includes("unisexe") || requestedType.includes("mixte") ? "unisexe" : ""));
+  const soundsLike = q ? phoneticMatches(q, await productNames()) : [];
   const terms = [
     ...families,
     ...notes,
@@ -149,6 +160,8 @@ async function searchProducts(args: Args) {
     type,
     // Mots wolof ou du français du Sénégal (« xeeñ », « thiouraye », « lait de toilette »…) → mots du catalogue.
     ...senegalSearchTerms(`${q} ${type}`),
+    // Nom de produit mal transcrit ou mal écrit (« Habis » → Abyss, « akwa soul » → Aqua Soul).
+    ...soundsLike,
   ].map((s) => s.trim()).filter(Boolean);
   const generic = new Set("je cherche recherche voudrais aimerais veux un une le la les de du des pour qui aime aimee aimees cadeau cadeaux offrir budget maximum moins plus fcfa parfum parfums produit produits quelque chose comme avec sans plutot assez maman mere papa pere mari epouse anniversaire fete mariage bapteme quotidien soiree dama begg bugg soxla sama sa jabar jekker yaay baay doom xarit bu neex rafet lool am nga ndax amul waaw deedeet jend indil ma ko bii boobu leegi tey elleg xeen khegn ci ak mu yi ba nanga def salam slt bjr stp svp jvx kmb cmb dispo".split(" "));
   const words = normalize(q).split(" ").filter((w) => w.length > 2 && !generic.has(w) && !/^\d+$/.test(w));
@@ -161,7 +174,7 @@ async function searchProducts(args: Args) {
   for (const { query, result } of searches) {
     for (const { doc, score } of result.hits) {
       const old = candidates.get(doc.id);
-      const adjusted = score + (query === q ? 24 : 0);
+      const adjusted = score + (query === q ? 24 : 0) + (soundsLike.includes(query) ? 30 : 0);
       candidates.set(doc.id, { doc, score: Math.max(old?.score ?? 0, adjusted), matches: (old?.matches ?? 0) + 1 });
     }
   }

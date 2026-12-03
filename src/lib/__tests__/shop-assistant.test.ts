@@ -141,3 +141,14 @@ test("voix de Jamila : PCM 24 kHz emballé en WAV lisible par le téléphone", (
   assert.equal(v.getUint32(24, true), 24_000);
   assert.equal(v.getUint32(40, true), 480);
 });
+
+import { phoneticMatches } from "../ai/phonetic";
+
+test("nom de produit mal transcrit à l'oral : retrouvé à l'oreille", () => {
+  const names = ["Abyss Parfum homme", "Aqua Soul for Him Parfum homme", "Revenant Parfum homme", "Aftertouch Parfum homme", "Black Addiction Parfum femme"];
+  assert.deepEqual(phoneticMatches("je veux Habis en 70 ml", names), ["Abyss"]);
+  assert.deepEqual(phoneticMatches("Abis", names), ["Abyss"]);
+  assert.deepEqual(phoneticMatches("akwa soul pour homme", names), ["Aqua Soul"]);
+  assert.deepEqual(phoneticMatches("afteur touch", names), ["Aftertouch"]);
+  assert.deepEqual(phoneticMatches("un parfum frais", names), []);
+});

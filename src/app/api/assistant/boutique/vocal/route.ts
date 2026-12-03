@@ -11,13 +11,6 @@ export const maxDuration = 30;
 
 const MAX_BYTES = 3_000_000;
 
-/**
- * Noms propres à bien orthographier. Liste courte volontairement : une longue liste de produits
- * embrouille la transcription (essai : message réduit à un seul nom, deux fois plus lent).
- * Les noms de produits mal entendus sont rattrapés par la recherche du catalogue.
- */
-const VOCABULARY = "JAMAAL (nom de la boutique, prononcé « Djamal »), Jamila (la conseillère), Chogan, Olfazeta";
-
 export async function POST(req: Request) {
   if (!visionConfigured()) return Response.json({ ok: false, error: "Le vocal n'est pas disponible pour le moment : écrivez votre message." });
   const ip = clientIpFromHeaders(await headers());
@@ -35,7 +28,7 @@ export async function POST(req: Request) {
   if (!mimeType.startsWith("audio/")) return Response.json({ ok: false, error: "Format audio non pris en charge." });
 
   try {
-    const text = await readMedia({ data: new Uint8Array(await file.arrayBuffer()), mimeType }, "audio", VOCABULARY);
+    const text = await readMedia({ data: new Uint8Array(await file.arrayBuffer()), mimeType }, "audio");
     if (!text.trim()) return Response.json({ ok: false, error: "Je n'ai pas bien entendu : pouvez-vous répéter ou écrire ?" });
     return Response.json({ ok: true, text });
   } catch (e) {
