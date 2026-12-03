@@ -4,7 +4,7 @@ import { useLocale, useT, useSiteWhatsApp, usePrice } from "@/components/i18n/Lo
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import { CreditCard, Loader2, Mic, RotateCcw, SendHorizontal, ShoppingBag, Square, Undo2, Volume2, VolumeX, X } from "lucide-react";
+import { CreditCard, Loader2, Mic, RotateCcw, SendHorizontal, ShoppingBag, Undo2, Volume2, VolumeX, X } from "lucide-react";
 import { ConseillereAvatar } from "@/components/ConseillereAvatar";
 import { speakableText } from "@/lib/speakable-text";
 import { askAssistantApi, type AssistantCartAction, type AssistantOrderInfo } from "@/lib/assistant-client";
@@ -27,9 +27,11 @@ const SUGGESTIONS = [
 
 const STORAGE_KEY = "jamaal_conseil_v1";
 const WELCOME =
-  "Bonjour, je suis Soxna, votre conseillère JAMAAL. Je suis votre guide d'achat en ligne, à l'écrit ou à la voix : touchez le micro et parlez-moi.\n\nJe vous aide à :\n• choisir un parfum ou un soin ;\n• faire votre marché selon votre budget ;\n• remplir le panier et connaître le total exact ;\n• commander, payer et suivre la livraison.\n\nQue cherchez-vous ?";
+  "Bonjour, je suis Jamila, votre conseillère JAMAAL. Je suis votre guide d'achat en ligne, à l'écrit ou à la voix : maintenez le micro appuyé et parlez-moi, je vous réponds par écrit et à voix haute.\n\nJe vous aide à :\n• choisir un parfum ou un soin ;\n• faire votre marché selon votre budget ;\n• remplir le panier et connaître le total exact ;\n• commander, payer et suivre la livraison.\n\nQue cherchez-vous ?";
 
 const VOICE_PREFIX = "[vocal] ";
+/** Un court silence : sert à autoriser le son sur téléphone au moment où l'on touche le micro. */
+const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
 const MAX_VOICE_SEC = 60;
 const SPEECH_LANG: Record<string, string> = { fr: "fr-FR", en: "en-GB", ar: "ar-SA", it: "it-IT" };
 
@@ -54,10 +56,16 @@ export function ShopAssistant() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [voice, setVoice] = useState<"idle" | "rec" | "busy">("idle");
+  const [voice, setVoice] = useState<"idle" | "starting" | "rec" | "busy">("idle");
   const [voiceSec, setVoiceSec] = useState(0);
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
   const recRef = useRef<MediaRecorder | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const speakToken = useRef(0);
+  const cancelRef = useRef(false);
+  const pendingStop = useRef<"send" | "cancel" | null>(null);
+  const press = useRef<{ at: number; x: number } | null>(null);
+  const [hold, setHold] = useState<{ slide: number } | null>(null);
   const voiceTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -79,7 +87,11 @@ export function ShopAssistant() {
   useEffect(() => {
     if (!open) return;
     const t = setTimeout(() => inputRef.current?.focus(), 120);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setSpeakingIndex(null);
+      setOpen(false);
+    };
     window.addEventListener("keydown", onKey);
     return () => {
       clearTimeout(t);
@@ -90,46 +102,107 @@ export function ShopAssistant() {
   // Fermeture de la fenêtre : on coupe la voix et le micro.
   useEffect(() => {
     if (open) return;
+    speakToken.current++;
     try {
+      audioRef.current?.pause();
       window.speechSynthesis?.cancel();
     } catch {}
-    if (recRef.current?.state === "recording") recRef.current.stop();
+    if (recRef.current?.state === "recording") {
+      cancelRef.current = true;
+      recRef.current.stop();
+    }
   }, [open]);
   useEffect(() => () => {
     if (voiceTimer.current) clearInterval(voiceTimer.current);
     recRef.current?.stream.getTracks().forEach((t) => t.stop());
+    audioRef.current?.pause();
   }, []);
   useEffect(() => {
     if (voice === "rec" && voiceSec >= MAX_VOICE_SEC && recRef.current?.state === "recording") recRef.current.stop();
   }, [voice, voiceSec]);
 
-  function speakMessage(index: number, text: string) {
+  /**
+   * Téléphones (iPhone surtout) : le son ne peut partir qu'après un geste de l'utilisateur. On « déverrouille »
+   * le lecteur audio et la synthèse vocale au moment où il touche le micro, pour que Jamila puisse répondre à voix haute.
+   */
+  function unlockAudio() {
     try {
+      if (!audioRef.current) audioRef.current = new Audio();
+      const a = audioRef.current;
+      a.src = SILENT_WAV;
+      a.play().catch(() => {});
       const synth = window.speechSynthesis;
-      if (!synth) return;
-      synth.cancel();
-      if (speakingIndex === index) return setSpeakingIndex(null);
-      const u = new SpeechSynthesisUtterance(speakableText(text));
-      const lang = SPEECH_LANG[locale] ?? "fr-FR";
-      u.lang = lang;
-      u.rate = 0.98;
-      const voices = synth.getVoices().filter((v) => v.lang?.toLowerCase().startsWith(lang.slice(0, 2)));
-      // Une voix de femme si le téléphone en propose une (Soxna est une conseillère).
-      u.voice = voices.find((v) => /female|femme|amelie|amélie|audrey|marie|julie|denise|hortense|virginie|aurelie|samantha|alice|zira|hazel|libby|sonia|elsa|salma|laila/i.test(v.name)) ?? voices[0] ?? null;
-      u.onend = () => setSpeakingIndex((cur) => (cur === index ? null : cur));
-      u.onerror = u.onend;
-      setSpeakingIndex(index);
-      synth.speak(u);
-    } catch {
-      setSpeakingIndex(null);
-    }
+      if (synth) {
+        const u = new SpeechSynthesisUtterance(" ");
+        u.volume = 0;
+        synth.speak(u);
+      }
+    } catch {}
   }
 
+  function stopSpeaking() {
+    speakToken.current++;
+    try {
+      audioRef.current?.pause();
+      window.speechSynthesis?.cancel();
+    } catch {}
+    setSpeakingIndex(null);
+  }
+
+  /** Lecture avec la voix du téléphone (secours si la voix de Jamila n'est pas disponible). */
+  function browserSpeak(index: number, text: string, token: number) {
+    const synth = window.speechSynthesis;
+    if (!synth) return setSpeakingIndex(null);
+    const u = new SpeechSynthesisUtterance(text);
+    const lang = SPEECH_LANG[locale] ?? "fr-FR";
+    u.lang = lang;
+    u.rate = 0.98;
+    const voices = synth.getVoices().filter((v) => v.lang?.toLowerCase().startsWith(lang.slice(0, 2)));
+    // Une voix de femme si le téléphone en propose une (Jamila est une conseillère).
+    u.voice = voices.find((v) => /female|femme|amelie|amélie|audrey|marie|julie|denise|hortense|virginie|aurelie|samantha|alice|zira|hazel|libby|sonia|elsa|salma|laila/i.test(v.name)) ?? voices[0] ?? null;
+    u.onend = () => speakToken.current === token && setSpeakingIndex(null);
+    u.onerror = u.onend;
+    synth.speak(u);
+  }
+
+  /** Jamila lit sa réponse à voix haute, avec sa propre voix (synthèse du site), sinon celle du téléphone. */
+  async function speakMessage(index: number, text: string) {
+    const wasSpeaking = speakingIndex === index;
+    stopSpeaking();
+    if (wasSpeaking) return;
+    const token = speakToken.current;
+    const plain = speakableText(text);
+    setSpeakingIndex(index);
+    try {
+      const res = await fetch("/api/assistant/boutique/voix", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: plain, lang: locale }) });
+      if (speakToken.current !== token) return;
+      if (res.status === 200) {
+        const url = URL.createObjectURL(await res.blob());
+        if (speakToken.current !== token) return URL.revokeObjectURL(url);
+        if (!audioRef.current) audioRef.current = new Audio();
+        const a = audioRef.current;
+        a.src = url;
+        a.onended = () => {
+          URL.revokeObjectURL(url);
+          if (speakToken.current === token) setSpeakingIndex(null);
+        };
+        await a.play();
+        return;
+      }
+    } catch {}
+    if (speakToken.current === token) browserSpeak(index, plain, token);
+  }
+
+  // ---- Micro façon WhatsApp : appui long = on parle, on relâche = envoyé, on glisse à gauche = annulé.
+  // Un simple toucher lance l'enregistrement « mains libres » : on touche Envoyer quand on a fini.
   async function startVoice() {
     setError(null);
     if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) return setError("Votre navigateur ne permet pas d'enregistrer : écrivez votre message.");
+    stopSpeaking();
+    cancelRef.current = false;
+    pendingStop.current = null;
+    setVoice("starting");
     try {
-      window.speechSynthesis?.cancel();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const type = ["audio/webm", "audio/mp4", "audio/ogg"].find((t) => MediaRecorder.isTypeSupported?.(t)) ?? "";
       const r = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
@@ -139,7 +212,7 @@ export function ShopAssistant() {
         stream.getTracks().forEach((t) => t.stop());
         if (voiceTimer.current) clearInterval(voiceTimer.current);
         const blob = new Blob(chunks, { type: r.mimeType || type || "audio/webm" });
-        if (blob.size < 1500) return setVoice("idle");
+        if (cancelRef.current || blob.size < 1500) return setVoice("idle");
         setVoice("busy");
         try {
           const fd = new FormData();
@@ -159,9 +232,55 @@ export function ShopAssistant() {
       setVoiceSec(0);
       setVoice("rec");
       voiceTimer.current = setInterval(() => setVoiceSec((x) => x + 1), 1000);
+      // Relâché (ou annulé) pendant que le micro démarrait.
+      if (pendingStop.current) finishVoice(pendingStop.current);
     } catch {
+      setVoice("idle");
       setError("Micro refusé : autorisez le micro, ou écrivez votre message.");
     }
+  }
+
+  function finishVoice(how: "send" | "cancel") {
+    const r = recRef.current;
+    if (!r || r.state !== "recording") {
+      pendingStop.current = how;
+      return;
+    }
+    cancelRef.current = how === "cancel";
+    setHold(null);
+    r.stop();
+  }
+
+  function onMicDown(e: React.PointerEvent<HTMLButtonElement>) {
+    if (loading || voice === "busy" || voice === "starting") return;
+    if (voice === "rec") return finishVoice("send");
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+    unlockAudio();
+    press.current = { at: e.timeStamp, x: e.clientX };
+    setHold({ slide: 0 });
+    startVoice();
+  }
+  function onMicMove(e: React.PointerEvent<HTMLButtonElement>) {
+    if (!press.current || !hold) return;
+    const slide = Math.max(0, press.current.x - e.clientX);
+    if (slide > 90) {
+      press.current = null;
+      finishVoice("cancel");
+    } else setHold({ slide });
+  }
+  function onMicUp(e: React.PointerEvent<HTMLButtonElement>) {
+    const p = press.current;
+    press.current = null;
+    if (!p) return;
+    // Toucher bref : enregistrement mains libres (bouton Envoyer). Appui long : envoyé au relâchement.
+    if (e.timeStamp - p.at < 400) {
+      setHold(null);
+      return;
+    }
+    finishVoice("send");
   }
 
   async function send(question: string, spoken = false) {
@@ -181,7 +300,7 @@ export function ShopAssistant() {
         if (res.cartActions?.length) applyCartActions(res.cartActions);
         // Commande passée : le panier commandé est vidé (il est dans la commande).
         if (res.order) useCartStore.getState().clear();
-        // Question posée à la voix : Soxna répond aussi à voix haute.
+        // Question posée à la voix : Jamila répond aussi à voix haute.
         if (spoken) setTimeout(() => speakMessage(next.length, res.text), 50);
         setMessages([
           ...next,
@@ -238,7 +357,7 @@ export function ShopAssistant() {
         >
           <ConseillereAvatar size={44} className="rounded-full ring-2 ring-white/70" />
           <span className="text-left leading-tight">
-            <span className="block text-sm font-semibold">{tr("Demander à Soxna")}</span>
+            <span className="block text-sm font-semibold">{tr("Demander à Jamila")}</span>
             <span className="block text-[10px] text-white/75">{tr("Conseil · écrit ou vocal")}</span>
           </span>
         </button>
@@ -254,7 +373,7 @@ export function ShopAssistant() {
           <div className="flex items-center gap-3 bg-conseil px-5 py-4 text-white">
             <ConseillereAvatar size={44} speaking={speakingIndex !== null} className="shrink-0 rounded-full ring-2 ring-white/40" />
             <div className="min-w-0 flex-1">
-              <p className="font-serif-display text-lg font-semibold leading-tight">Soxna</p>
+              <p className="font-serif-display text-lg font-semibold leading-tight">Jamila</p>
               <p className="text-xs text-white/70">{tr("Conseillère JAMAAL · écrit et vocal")}</p>
             </div>
             {messages.length > 0 && (
@@ -271,7 +390,13 @@ export function ShopAssistant() {
                 <RotateCcw size={17} />
               </button>
             )}
-            <button type="button" onClick={() => setOpen(false)} aria-label={tr("Fermer")} className="rounded-full p-2 text-white/80 hover:bg-white/10">
+            <button
+              type="button"
+              onClick={() => {
+                stopSpeaking();
+                setOpen(false);
+              }}
+              aria-label={tr("Fermer")} className="rounded-full p-2 text-white/80 hover:bg-white/10">
               <X size={20} />
             </button>
           </div>
@@ -366,7 +491,7 @@ export function ShopAssistant() {
             ))}
             {loading && (
               <div className="flex items-center gap-2 text-sm text-navy/60">
-                <Loader2 size={16} className="animate-spin" /> {tr("Soxna cherche pour vous…")}
+                <Loader2 size={16} className="animate-spin" /> {tr("Jamila cherche pour vous…")}
               </div>
             )}
             {error && (
@@ -388,7 +513,15 @@ export function ShopAssistant() {
             className="border-t border-line bg-white px-3 pb-3 pt-2"
           >
             <div className="flex items-end gap-2">
+              {(voice === "rec" || voice === "starting") && (
+                <div className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-2xl bg-rose-50 px-3 text-sm text-rose-800" aria-live="polite">
+                  <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-rose-600" />
+                  <span className="tabular-nums font-semibold">{`${Math.floor(voiceSec / 60)}:${String(voiceSec % 60).padStart(2, "0")}`}</span>
+                  <span className="truncate text-xs text-rose-800/80">{hold ? tr("◀ Glissez pour annuler · relâchez pour envoyer") : tr("Je vous écoute… touchez ➤ pour envoyer")}</span>
+                </div>
+              )}
               <textarea
+                hidden={voice === "rec" || voice === "starting"}
                 ref={inputRef}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
@@ -400,20 +533,36 @@ export function ShopAssistant() {
                 }}
                 rows={1}
                 maxLength={1000}
-                placeholder={voice === "rec" ? tr("Je vous écoute… touchez ■ pour envoyer") : voice === "busy" ? tr("J'écoute votre vocal…") : tr("Écrivez ou touchez le micro…")}
+                placeholder={voice === "busy" ? tr("J'écoute votre vocal…") : tr("Écrivez, ou maintenez le micro pour parler…")}
                 aria-label={tr("Votre question")}
                 className="max-h-28 min-h-[44px] flex-1 resize-none rounded-2xl border border-line px-3 py-2.5 text-sm text-navy outline-none focus:border-conseil"
               />
-              {voice === "rec" ? (
-                <button type="button" onClick={() => recRef.current?.stop()} aria-label={tr("Envoyer le vocal")} className="flex items-center gap-1.5 rounded-2xl bg-rose-600 px-3 py-3 text-xs font-semibold text-white">
-                  <Square size={14} /> {MAX_VOICE_SEC - voiceSec} s
-                </button>
-              ) : (
-                <button type="button" onClick={startVoice} disabled={loading || voice === "busy"} aria-label={tr("Parler à Soxna")} title={tr("Parler à Soxna")} className="rounded-2xl border border-conseil/30 p-3 text-conseil hover:bg-conseil-light disabled:opacity-40">
-                  {voice === "busy" ? <Loader2 size={18} className="animate-spin" /> : <Mic size={18} />}
+              {voice === "rec" && !hold && (
+                <button type="button" onClick={() => finishVoice("cancel")} aria-label={tr("Annuler le vocal")} className="rounded-2xl border border-line px-3 py-3 text-xs font-semibold text-navy">
+                  <X size={16} />
                 </button>
               )}
-              <button type="submit" disabled={loading || !input.trim()} aria-label={tr("Envoyer")} className="rounded-2xl bg-conseil p-3 text-white hover:bg-conseil-dark disabled:opacity-40">
+              <button
+                type="button"
+                onPointerDown={onMicDown}
+                onPointerMove={onMicMove}
+                onPointerUp={onMicUp}
+                onPointerCancel={() => {
+                  press.current = null;
+                  finishVoice("cancel");
+                }}
+                onContextMenu={(e) => e.preventDefault()}
+                disabled={loading || voice === "busy"}
+                aria-label={voice === "rec" ? tr("Envoyer le vocal") : tr("Maintenez pour parler à Jamila")}
+                title={tr("Maintenez pour parler à Jamila")}
+                style={hold ? { transform: `translateX(${-Math.min(hold.slide, 90)}px) scale(1.15)` } : undefined}
+                className={`touch-none select-none rounded-2xl p-3 transition-colors disabled:opacity-40 ${
+                  voice === "rec" || voice === "starting" ? "bg-rose-600 text-white shadow-lg shadow-rose-600/30" : "border border-conseil/30 text-conseil hover:bg-conseil-light"
+                }`}
+              >
+                {voice === "busy" ? <Loader2 size={18} className="animate-spin" /> : voice === "rec" && !hold ? <SendHorizontal size={18} /> : <Mic size={18} />}
+              </button>
+              <button type="submit" hidden={voice === "rec" || voice === "starting"} disabled={loading || !input.trim()} aria-label={tr("Envoyer")} className="rounded-2xl bg-conseil p-3 text-white hover:bg-conseil-dark disabled:opacity-40">
                 <SendHorizontal size={18} />
               </button>
             </div>

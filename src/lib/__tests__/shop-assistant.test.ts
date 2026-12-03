@@ -108,9 +108,9 @@ test("réponse lue à voix haute : sans liens ni mise en forme", () => {
   assert.equal(speakableText("**Aqua Soul** à 25 000 FCFA : [voir](/produits/aqua-soul)\n- 30 ml\n- 70 ml"), "Aqua Soul à 25 000 francs CFA : voir 30 ml 70 ml");
 });
 
-test("Soxna : guide d'achat complet, écrit et vocal", () => {
+test("Jamila : guide d'achat complet, écrit et vocal", () => {
   const p = shopSystemPrompt();
-  assert.match(p, /Tu es Soxna/);
+  assert.match(p, /Tu es Jamila/);
   assert.match(p, /jamais une vraie personne/);
   assert.match(p, /Guide d'achat en ligne/);
   assert.match(p, /\[vocal\]/);
@@ -127,4 +127,17 @@ test("versions anglaise et arabe : montants affichés dans la monnaie du visiteu
   assert.equal((out.resultat.livraison as Record<string, unknown>).fraisAffiche, undefined);
   assert.match(shopSystemPrompt(new Date(), "en"), /GMD/);
   assert.doesNotMatch(shopSystemPrompt(new Date(), "fr"), /Version du site/);
+});
+
+import { pcmToWav } from "../ai/tts";
+
+test("voix de Jamila : PCM 24 kHz emballé en WAV lisible par le téléphone", () => {
+  const wav = pcmToWav(new Uint8Array(480), 24_000);
+  const txt = (a: number, b: number) => String.fromCharCode(...wav.slice(a, b));
+  assert.equal(txt(0, 4), "RIFF");
+  assert.equal(txt(8, 12), "WAVE");
+  assert.equal(wav.length, 44 + 480);
+  const v = new DataView(wav.buffer);
+  assert.equal(v.getUint32(24, true), 24_000);
+  assert.equal(v.getUint32(40, true), 480);
 });
