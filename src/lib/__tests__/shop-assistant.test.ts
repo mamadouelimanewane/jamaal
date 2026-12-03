@@ -108,9 +108,9 @@ test("réponse lue à voix haute : sans liens ni mise en forme", () => {
   assert.equal(speakableText("**Aqua Soul** à 25 000 FCFA : [voir](/produits/aqua-soul)\n- 30 ml\n- 70 ml"), "Aqua Soul à 25 000 francs CFA : voir 30 ml 70 ml");
 });
 
-test("Awa : guide d'achat complet, écrit et vocal", () => {
+test("Soxna : guide d'achat complet, écrit et vocal", () => {
   const p = shopSystemPrompt();
-  assert.match(p, /Tu es Awa/);
+  assert.match(p, /Tu es Soxna/);
   assert.match(p, /jamais une vraie personne/);
   assert.match(p, /Guide d'achat en ligne/);
   assert.match(p, /\[vocal\]/);

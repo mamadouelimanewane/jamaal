@@ -1,10 +1,10 @@
 /**
- * Awa, la conseillère JAMAAL : portrait original (femme noire au foulard noué), dessiné en SVG
+ * Soxna, la conseillère JAMAAL : portrait original (femme noire au foulard noué), dessiné en SVG
  * aux couleurs de la marque. Aucune image externe : net à toutes les tailles, léger.
  */
 export function ConseillereAvatar({ size = 40, className = "", speaking = false }: { size?: number; className?: string; speaking?: boolean }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 64 64" role="img" aria-label="Awa, conseillère JAMAAL" className={className}>
+    <svg width={size} height={size} viewBox="0 0 64 64" role="img" aria-label="Soxna, conseillère JAMAAL" className={className}>
       <defs>
         <clipPath id="awa-clip">
           <circle cx="32" cy="32" r="32" />

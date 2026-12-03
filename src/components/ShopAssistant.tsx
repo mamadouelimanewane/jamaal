@@ -27,7 +27,7 @@ const SUGGESTIONS = [
 
 const STORAGE_KEY = "jamaal_conseil_v1";
 const WELCOME =
-  "Bonjour, je suis Awa, votre conseillère JAMAAL. Je suis votre guide d'achat en ligne, à l'écrit ou à la voix : touchez le micro et parlez-moi.\n\nJe vous aide à :\n• choisir un parfum ou un soin ;\n• faire votre marché selon votre budget ;\n• remplir le panier et connaître le total exact ;\n• commander, payer et suivre la livraison.\n\nQue cherchez-vous ?";
+  "Bonjour, je suis Soxna, votre conseillère JAMAAL. Je suis votre guide d'achat en ligne, à l'écrit ou à la voix : touchez le micro et parlez-moi.\n\nJe vous aide à :\n• choisir un parfum ou un soin ;\n• faire votre marché selon votre budget ;\n• remplir le panier et connaître le total exact ;\n• commander, payer et suivre la livraison.\n\nQue cherchez-vous ?";
 
 const VOICE_PREFIX = "[vocal] ";
 const MAX_VOICE_SEC = 60;
@@ -114,7 +114,7 @@ export function ShopAssistant() {
       u.lang = lang;
       u.rate = 0.98;
       const voices = synth.getVoices().filter((v) => v.lang?.toLowerCase().startsWith(lang.slice(0, 2)));
-      // Une voix de femme si le téléphone en propose une (Awa est une conseillère).
+      // Une voix de femme si le téléphone en propose une (Soxna est une conseillère).
       u.voice = voices.find((v) => /female|femme|amelie|amélie|audrey|marie|julie|denise|hortense|virginie|aurelie|samantha|alice|zira|hazel|libby|sonia|elsa|salma|laila/i.test(v.name)) ?? voices[0] ?? null;
       u.onend = () => setSpeakingIndex((cur) => (cur === index ? null : cur));
       u.onerror = u.onend;
@@ -181,7 +181,7 @@ export function ShopAssistant() {
         if (res.cartActions?.length) applyCartActions(res.cartActions);
         // Commande passée : le panier commandé est vidé (il est dans la commande).
         if (res.order) useCartStore.getState().clear();
-        // Question posée à la voix : Awa répond aussi à voix haute.
+        // Question posée à la voix : Soxna répond aussi à voix haute.
         if (spoken) setTimeout(() => speakMessage(next.length, res.text), 50);
         setMessages([
           ...next,
@@ -238,7 +238,7 @@ export function ShopAssistant() {
         >
           <ConseillereAvatar size={44} className="rounded-full ring-2 ring-white/70" />
           <span className="text-left leading-tight">
-            <span className="block text-sm font-semibold">{tr("Demander à Awa")}</span>
+            <span className="block text-sm font-semibold">{tr("Demander à Soxna")}</span>
             <span className="block text-[10px] text-white/75">{tr("Conseil · écrit ou vocal")}</span>
           </span>
         </button>
@@ -254,7 +254,7 @@ export function ShopAssistant() {
           <div className="flex items-center gap-3 bg-conseil px-5 py-4 text-white">
             <ConseillereAvatar size={44} speaking={speakingIndex !== null} className="shrink-0 rounded-full ring-2 ring-white/40" />
             <div className="min-w-0 flex-1">
-              <p className="font-serif-display text-lg font-semibold leading-tight">Awa</p>
+              <p className="font-serif-display text-lg font-semibold leading-tight">Soxna</p>
               <p className="text-xs text-white/70">{tr("Conseillère JAMAAL · écrit et vocal")}</p>
             </div>
             {messages.length > 0 && (
@@ -366,7 +366,7 @@ export function ShopAssistant() {
             ))}
             {loading && (
               <div className="flex items-center gap-2 text-sm text-navy/60">
-                <Loader2 size={16} className="animate-spin" /> {tr("Awa cherche pour vous…")}
+                <Loader2 size={16} className="animate-spin" /> {tr("Soxna cherche pour vous…")}
               </div>
             )}
             {error && (
@@ -409,7 +409,7 @@ export function ShopAssistant() {
                   <Square size={14} /> {MAX_VOICE_SEC - voiceSec} s
                 </button>
               ) : (
-                <button type="button" onClick={startVoice} disabled={loading || voice === "busy"} aria-label={tr("Parler à Awa")} title={tr("Parler à Awa")} className="rounded-2xl border border-conseil/30 p-3 text-conseil hover:bg-conseil-light disabled:opacity-40">
+                <button type="button" onClick={startVoice} disabled={loading || voice === "busy"} aria-label={tr("Parler à Soxna")} title={tr("Parler à Soxna")} className="rounded-2xl border border-conseil/30 p-3 text-conseil hover:bg-conseil-light disabled:opacity-40">
                   {voice === "busy" ? <Loader2 size={18} className="animate-spin" /> : <Mic size={18} />}
                 </button>
               )}
