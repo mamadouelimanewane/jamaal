@@ -152,3 +152,14 @@ test("nom de produit mal transcrit à l'oral : retrouvé à l'oreille", () => {
   assert.deepEqual(phoneticMatches("afteur touch", names), ["Aftertouch"]);
   assert.deepEqual(phoneticMatches("un parfum frais", names), []);
 });
+
+import { speechChunks } from "../speakable-text";
+
+test("voix de Jamila : réponse lue par morceaux, le premier court pour démarrer vite", () => {
+  const t = "Bonjour ! Je vous propose Abyss, un parfum boisé inspiré de Bleu de Chanel. Il est à 28 700 francs CFA en 70 ml et il en reste 3. Vous voulez que je l'ajoute à votre panier ? Je peux aussi vous proposer le 30 ml à 14 800 francs CFA si vous préférez un plus petit format pour commencer.";
+  const c = speechChunks(t);
+  assert.ok(c.length >= 2);
+  assert.ok(c[0].length <= 140);
+  assert.equal(c.join(" "), t);
+  assert.deepEqual(speechChunks("Oui."), ["Oui."]);
+});

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { CreditCard, Loader2, Mic, RotateCcw, SendHorizontal, ShoppingBag, Undo2, Volume2, VolumeX, X } from "lucide-react";
 import { ConseillereAvatar } from "@/components/ConseillereAvatar";
-import { speakableText } from "@/lib/speakable-text";
+import { speakableText, speechChunks } from "@/lib/speakable-text";
 import { askAssistantApi, type AssistantCartAction, type AssistantOrderInfo } from "@/lib/assistant-client";
 import type { ChatMessage } from "@/lib/ai/assistant";
 import { useCartStore, type CartItem } from "@/lib/cart-store";
@@ -165,32 +165,56 @@ export function ShopAssistant() {
     synth.speak(u);
   }
 
-  /** Jamila lit sa réponse à voix haute, avec sa propre voix (synthèse du site), sinon celle du téléphone. */
+  /** Voix de Jamila pour un morceau de texte (WAV), ou null si indisponible. */
+  async function fetchVoice(text: string): Promise<string | null> {
+    try {
+      const res = await fetch("/api/assistant/boutique/voix", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, lang: locale }) });
+      return res.status === 200 ? URL.createObjectURL(await res.blob()) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function playUrl(url: string, token: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (!audioRef.current) audioRef.current = new Audio();
+      const a = audioRef.current;
+      const done = (ok: boolean) => {
+        URL.revokeObjectURL(url);
+        resolve(ok && speakToken.current === token);
+      };
+      a.onended = () => done(true);
+      a.onerror = () => done(false);
+      a.onpause = () => a.ended || done(false);
+      a.src = url;
+      a.play().catch(() => done(false));
+    });
+  }
+
+  /**
+   * Jamila lit sa réponse à voix haute avec sa propre voix, phrase par phrase : le premier morceau part vite
+   * et le suivant se prépare pendant la lecture. Sans voix disponible, le téléphone lit la réponse.
+   */
   async function speakMessage(index: number, text: string) {
     const wasSpeaking = speakingIndex === index;
     stopSpeaking();
     if (wasSpeaking) return;
     const token = speakToken.current;
-    const plain = speakableText(text);
+    const chunks = speechChunks(speakableText(text));
+    if (!chunks.length) return;
     setSpeakingIndex(index);
-    try {
-      const res = await fetch("/api/assistant/boutique/voix", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: plain, lang: locale }) });
-      if (speakToken.current !== token) return;
-      if (res.status === 200) {
-        const url = URL.createObjectURL(await res.blob());
-        if (speakToken.current !== token) return URL.revokeObjectURL(url);
-        if (!audioRef.current) audioRef.current = new Audio();
-        const a = audioRef.current;
-        a.src = url;
-        a.onended = () => {
-          URL.revokeObjectURL(url);
-          if (speakToken.current === token) setSpeakingIndex(null);
-        };
-        await a.play();
+    let next = fetchVoice(chunks[0]);
+    for (let k = 0; k < chunks.length; k++) {
+      const url = await next;
+      if (speakToken.current !== token) {
+        if (url) URL.revokeObjectURL(url);
         return;
       }
-    } catch {}
-    if (speakToken.current === token) browserSpeak(index, plain, token);
+      if (!url) return browserSpeak(index, chunks.slice(k).join(" "), token);
+      if (k + 1 < chunks.length) next = fetchVoice(chunks[k + 1]);
+      if (!(await playUrl(url, token))) return;
+    }
+    if (speakToken.current === token) setSpeakingIndex(null);
   }
 
   // ---- Micro façon WhatsApp : appui long = on parle, on relâche = envoyé, on glisse à gauche = annulé.
