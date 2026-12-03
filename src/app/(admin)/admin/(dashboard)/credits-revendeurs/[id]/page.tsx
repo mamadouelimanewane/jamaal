@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { formatPrice } from "@/lib/currency";
 import { CREDIT_STATUS_LABELS, ENTRY_LABELS, parseItems } from "@/lib/goods-credit";
 import { GoodsCreditActions } from "@/components/admin/GoodsCreditActions";
+import { GoodsCreditEditForm } from "@/components/admin/GoodsCreditEditForm";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Crédit revendeur" };
@@ -12,9 +13,10 @@ export const metadata = { title: "Crédit revendeur" };
 const dt = (d: Date) => d.toLocaleString("fr-FR", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
 /** Fiche d'un crédit de marchandises : lot confié, journal des défalcations, versement, annulation. */
-export default async function GoodsCreditPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function GoodsCreditPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ modifier?: string; modifie?: string }> }) {
   await requireAdminPage("revendeurs");
   const { id } = await params;
+  const { modifier, modifie } = await searchParams;
   const c = await prisma.goodsCredit.findUnique({
     where: { id },
     include: { consultant: { select: { id: true, name: true, city: true, whatsapp: true } }, deductions: { orderBy: { createdAt: "desc" } } },
@@ -64,6 +66,19 @@ export default async function GoodsCreditPage({ params }: { params: Promise<{ id
         </section>
       )}
 
+      {modifie === "1" && (
+        <p role="status" className="rounded-xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900">
+          Crédit modifié : la modification est inscrite dans l&apos;historique ci-dessous.
+        </p>
+      )}
+      {c.status !== "ANNULE" && (
+        <GoodsCreditEditForm
+          key={c.updatedAt.toISOString()}
+          startOpen={modifier === "1"}
+          credit={{ id: c.id, amount: c.amount, repaid: c.repaid, balance: c.balance, dueDate: c.dueDate ? c.dueDate.toISOString().slice(0, 10) : null, notes: c.notes, items }}
+        />
+      )}
+
       {c.status === "EN_COURS" && <GoodsCreditActions creditId={c.id} balance={c.balance} items={items} />}
 
       <section className="rounded-2xl border border-line bg-white">
@@ -79,7 +94,7 @@ export default async function GoodsCreditPage({ params }: { params: Promise<{ id
                   <td className="px-4 py-2 text-navy/75">{dt(d.createdAt)}</td>
                   <td className="px-3 py-2">{ENTRY_LABELS[d.kind] ?? d.kind}{d.note && (d.kind !== "VENTE" || d.note.startsWith("Vente manuelle")) ? <span className="block text-xs text-navy/60">{d.note}</span> : null}</td>
                   <td className="px-3 py-2">{d.orderId ? <Link href={`/admin/commandes/${d.orderId}`} className="font-mono text-xs text-navy underline">{d.orderId.slice(-8).toUpperCase()}</Link> : "—"}</td>
-                  <td className={`px-3 py-2 text-right font-semibold tabular-nums ${d.amount < 0 ? "text-red-700" : "text-emerald-800"}`}>{d.amount < 0 ? "+" : "−"}{formatPrice(Math.abs(d.amount))}</td>
+                  <td className={`px-3 py-2 text-right font-semibold tabular-nums ${d.amount < 0 ? "text-red-700" : "text-emerald-800"}`}>{d.amount === 0 ? "—" : `${d.amount < 0 ? "+" : "−"}${formatPrice(Math.abs(d.amount))}`}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatPrice(d.balanceAfter)}</td>
                 </tr>
               ))}

@@ -17,7 +17,20 @@ export const ENTRY_LABELS: Record<string, string> = {
   VERSEMENT: "Versement",
   ANNULATION_VENTE: "Vente annulée (rendue au crédit)",
   ANNULATION_CREDIT: "Crédit annulé",
+  AJUSTEMENT: "Crédit modifié",
 };
+
+/**
+ * Nouveau solde après modification du montant confié : le déjà remboursé ne change pas.
+ * Renvoie une erreur si le montant passe sous ce qui a déjà été remboursé.
+ */
+export function adjustedCredit(c: { amount: number; repaid: number; balance: number }, newAmount: number): { balance: number; delta: number } | { error: string } {
+  if (!Number.isInteger(newAmount) || newAmount < 100) return { error: "Le montant confié doit être d'au moins 100 F." };
+  if (newAmount > 100_000_000) return { error: "Montant trop élevé." };
+  if (newAmount < c.repaid) return { error: `Le montant ne peut pas être inférieur à ce qui est déjà remboursé (${c.repaid.toLocaleString("fr-FR")} F).` };
+  const balance = newAmount - c.repaid;
+  return { balance, delta: balance - c.balance };
+}
 
 export function parseItems(v: unknown): CreditItem[] {
   if (!Array.isArray(v)) return [];

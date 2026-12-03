@@ -9,9 +9,9 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 export async function POST(req: Request) {
-  const body = (await req.json().catch(() => null)) as { history?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { history?: unknown; cart?: unknown; locale?: unknown } | null;
   try {
-    return Response.json(await askShopAssistant(Array.isArray(body?.history) ? body.history : []));
+    return Response.json(await askShopAssistant(Array.isArray(body?.history) ? body.history : [], { cart: body?.cart, locale: typeof body?.locale === "string" ? body.locale : "fr" }));
   } catch (e) {
     console.error("[assistant boutique] route", e);
     return Response.json({ ok: false, error: "Une erreur est survenue, réessayez." });

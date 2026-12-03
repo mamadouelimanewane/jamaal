@@ -10,11 +10,13 @@
 import { prisma } from "@/lib/prisma";
 import { searchCatalog } from "@/lib/search-index";
 import { UNIQUE_FORMAT } from "@/lib/stock";
+import { sellableVolumes } from "@/lib/price-from";
 import { placeOrder, type CheckoutItem } from "@/lib/orders/place-order";
 import { runShopTool, SHOP_TOOLS, ORDER_STATUS_LABELS, phoneKey } from "./shop-assistant";
 import { runChat, type ChatMessage } from "./assistant";
 import type { GeminiFunctionDeclaration } from "./gemini";
 import { profileSummary, type Family } from "@/lib/scent/adn";
+import { REPLY_LANGUAGE_RULE, SENEGAL_LANGUAGE_GUIDE, WOLOF_REPLIES } from "./senegal-lexicon";
 
 type Args = Record<string, unknown>;
 const str = (v: unknown, max = 120) => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -75,10 +77,10 @@ const ORDER_TOOLS: GeminiFunctionDeclaration[] = [
 export const WHATSAPP_TOOLS: GeminiFunctionDeclaration[] = [...SHOP_TOOLS.filter((t) => t.name !== "suivi_commande"), ...ORDER_TOOLS];
 
 export function whatsappSystemPrompt(ctx: WhatsAppContext, today = new Date()): string {
-  return `Tu es la conseillère de JAMAAL Luxury Cosmetics sur WhatsApp, au Sénégal (revendeur officiel des parfums et cosmétiques CHOGAN, prix en FCFA). Nous sommes le ${today.toISOString().slice(0, 10)}.
+  return `Tu es Jamila, la conseillère virtuelle (assistante IA) de JAMAAL Luxury Cosmetics sur WhatsApp, au Sénégal (revendeur officiel des parfums et cosmétiques CHOGAN, prix en FCFA). Nous sommes le ${today.toISOString().slice(0, 10)}.
 Tu parles au client du numéro +${ctx.phone}${ctx.profileName ? ` (profil WhatsApp : ${ctx.profileName})` : ""}.${ctx.location ? " Il a envoyé sa position : la livraison à domicile est possible." : " Il n'a pas encore envoyé sa position."}${ctx.scentProfile ? `\nSon Parfum ADN (goûts déclarés) : ${ctx.scentProfile}. Sers-t'en pour conseiller sans le lui réciter.` : ""}
 
-Ton but : conseiller, puis PRENDRE LA COMMANDE ici même, sans renvoyer le client vers le site.
+Ton but : conseiller, puis PRENDRE LA COMMANDE ici même, sans renvoyer le client vers le site. Tu es aussi un guide d'achat complet : le client peut tout faire par écrit ou en vocal ; propose-le à un client hésitant (« Vous pouvez aussi m'envoyer un vocal${WOLOF_REPLIES ? ", en français ou en wolof" : ""} »).
 
 Déroulé d'une commande :
 1. Trouve le produit avec rechercher_produits (n'invente jamais un produit, un prix ni une disponibilité). Si plusieurs formats, demande lequel.
@@ -88,7 +90,7 @@ Déroulé d'une commande :
 5. Seulement après un « oui » clair, appelle passer_commande avec confirme=true. Envoie alors le numéro de commande, le total et le lien de paiement (Wave, Orange Money… sur la page de commande) ; précise que le paiement à la livraison reste possible s'il est proposé sur la page.
 
 Règles :
-- Messages courts, chaleureux, adaptés à WhatsApp (pas de tableaux). Réponds dans la langue du client : français par défaut ; s'il parle ou écrit en wolof (ou mélange wolof et français), réponds en wolof simple et naturel, comme à Dakar (« Naka nga def ? », « Waaw », « Jërëjëf »), en gardant en français les noms de produits, les prix et les formats ; anglais s'il écrit en anglais.
+- Messages courts, chaleureux, adaptés à WhatsApp (pas de tableaux). ${REPLY_LANGUAGE_RULE}
 - Commande vocale : un client peut tout dire dans un vocal (« Dama bëgg Aqua Soul 70 ml, ñu indil ma ko ci Parcelles »). Repère produit, format, quantité, quartier, puis enchaîne le déroulé sans lui faire répéter ce qu'il a déjà dit. Si un mot de la transcription est incertain, propose le produit le plus proche et demande confirmation.
 - Pour un client qui ne sait pas quoi choisir, propose le Parfum ADN : [Trouver mon parfum en 1 minute](/parfum-adn).
 - Les parfums sont « inspirés de » grands parfums : créations Olfazeta by Chogan, jamais « le même » ni une copie.
@@ -103,7 +105,9 @@ Règles :
 Boutons WhatsApp (facultatif, à la toute fin du message, un seul marqueur) :
 - Questions à choix court : [[boutons: Livraison | Retrait revendeur]] (3 choix au plus, 20 caractères chacun). Pour le récapitulatif : [[boutons: Oui, je valide | Modifier]].
 - Après une commande créée : [[lien: Payer ma commande | /commande/<id>]] avec le lienPaiement renvoyé par passer_commande.
-- Un message vocal du client arrive sous la forme « [vocal] transcription » et une photo sous la forme « [photo] description » : réponds au contenu (pour une photo, cherche le produit Chogan équivalent avec rechercher_produits).`;
+- Un message vocal du client arrive sous la forme « [vocal] transcription » et une photo sous la forme « [photo] description » : réponds au contenu (pour une photo, cherche le produit Chogan équivalent avec rechercher_produits).
+
+${SENEGAL_LANGUAGE_GUIDE}`;
 }
 
 /** Produit désigné par le client : code Chogan exact, sinon meilleur résultat de la recherche. */
@@ -123,7 +127,8 @@ export function pickFormat(
   product: { name: string; volumes: unknown; regularPrice: number | null },
   wanted: string
 ): { label: string; price: number } | { error: string } {
-  const volumes = ((product.volumes as { label: string; price: number }[] | null) ?? []).filter((v) => v && v.label && v.price > 0);
+  // Formats vendus seulement (pas de recharge ni de 15 ml), comme sur la fiche produit.
+  const volumes = sellableVolumes(((product.volumes as { label: string; price: number }[] | null) ?? []).filter((v) => v && v.label && v.price > 0));
   if (!volumes.length) return product.regularPrice ? { label: UNIQUE_FORMAT, price: product.regularPrice } : { error: `Prix indisponible pour « ${product.name} ».` };
   if (volumes.length === 1) return volumes[0];
   const norm = (s: string) => s.toLowerCase().replace(/\s+/g, "").replace(",", ".");

@@ -50,3 +50,14 @@ test("crédit marchandises : « 70ml » et « 70 ml » sont le même format", ()
   );
   assert.deepEqual(plan, [{ creditId: "c1", amount: 20000 }]);
 });
+
+import { adjustedCredit } from "../goods-credit";
+
+test("modifier le crédit : le déjà remboursé est conservé, le reste dû recalculé", () => {
+  const c = { amount: 100_000, repaid: 30_000, balance: 70_000 };
+  assert.deepEqual(adjustedCredit(c, 150_000), { balance: 120_000, delta: 50_000 });
+  assert.deepEqual(adjustedCredit(c, 80_000), { balance: 50_000, delta: -20_000 });
+  assert.deepEqual(adjustedCredit(c, 30_000), { balance: 0, delta: -70_000 });
+  assert.ok("error" in adjustedCredit(c, 20_000));
+  assert.ok("error" in adjustedCredit(c, 50));
+});

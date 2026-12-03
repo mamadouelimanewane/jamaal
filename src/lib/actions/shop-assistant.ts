@@ -1,18 +1,43 @@
 "use server";
 
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { prisma } from "@/lib/prisma";
+import { REF_COOKIE } from "@/lib/ref";
 import { clientIpFromHeaders, rateLimit } from "@/lib/rate-limit";
 import { geminiConfigured, GeminiError } from "@/lib/ai/gemini";
 import { runChat, type ChatMessage } from "@/lib/ai/assistant";
 import { runShopTool, SHOP_WEB_TOOLS, shopSystemPrompt } from "@/lib/ai/shop-assistant";
-import type { AssistantCartAction } from "@/lib/assistant-client";
+import { changeCart, cleanCart, runShopCartTool, withDisplayPrices, type ShopCartContext } from "@/lib/ai/shop-cart";
+import { getRateFor } from "@/lib/fx";
+import { priceFormatter } from "@/lib/currency";
+import type { AssistantCartAction, AssistantOrderInfo } from "@/lib/assistant-client";
 
-export type ShopAssistantResult = { ok: true; text: string; cartActions?: AssistantCartAction[] } | { ok: false; error: string };
+export type ShopAssistantResult = { ok: true; text: string; cartActions?: AssistantCartAction[]; order?: AssistantOrderInfo } | { ok: false; error: string };
+
+const CART_TOOLS = new Set(["ajouter_au_panier", "modifier_panier", "voir_panier", "passer_commande"]);
+
+/** Panier lisible par l'assistant, ajouté au dernier message du client (jamais renvoyé au navigateur). */
+function withCart(history: ChatMessage[], ctx: ShopCartContext): ChatMessage[] {
+  const lines = ctx.cart.length
+    ? ctx.cart.map((l) => `- ${l.quantity} × ${l.name ?? "produit"} (${l.volumeLabel}) [produitId ${l.productId}]`).join("\n")
+    : "(vide)";
+  const last = history[history.length - 1];
+  if (!last || last.role !== "user") return history;
+  return [...history.slice(0, -1), { ...last, text: `${last.text}\n\n[Panier actuel]\n${lines}\n[/Panier]` }];
+}
+
+/** Revendeur du lien de parrainage du visiteur (cookie), comme au panier. */
+async function refConsultantId(): Promise<string | null> {
+  const slug = (await cookies()).get(REF_COOKIE)?.value?.trim().toLowerCase().slice(0, 60);
+  if (!slug) return null;
+  const c = await prisma.consultant.findFirst({ where: { slug, active: true, archivedAt: null }, select: { id: true } }).catch(() => null);
+  return c?.id ?? null;
+}
 
 const OFFLINE = "La conseillère virtuelle n'est pas disponible pour le moment : écrivez-nous sur WhatsApp, nous vous répondons vite.";
 
 /** Question d'un visiteur à l'assistant de la boutique (public, limité par adresse IP). */
-export async function askShopAssistant(history: ChatMessage[]): Promise<ShopAssistantResult> {
+export async function askShopAssistant(history: ChatMessage[], opts: { cart?: unknown; locale?: string } = {}): Promise<ShopAssistantResult> {
   if (!geminiConfigured()) return { ok: false, error: OFFLINE };
   if (!Array.isArray(history) || !history.length || history.length > 40) return { ok: false, error: "Question vide." };
 
@@ -26,21 +51,29 @@ export async function askShopAssistant(history: ChatMessage[]): Promise<ShopAssi
   }
 
   try {
-    const cartActions: AssistantCartAction[] = [];
+    let queue: Promise<unknown> = Promise.resolve();
+    const locale = ["fr", "it", "ar", "en"].includes(opts.locale ?? "") ? (opts.locale as string) : "fr";
+    // Versions anglaise et arabe : montants aussi donnés en GMD / MRU, au taux réglé par l'admin.
+    const display = locale === "en" || locale === "ar" ? priceFormatter(locale, await getRateFor(locale)) : null;
+    const ctx: ShopCartContext = { cart: cleanCart(opts.cart), consultantId: await refConsultantId(), locale: locale === "en" ? "en" : "fr", actions: [], order: null };
+    async function execTool(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+      if (!CART_TOOLS.has(name)) return runShopTool(name, args);
+      // Les outils d'un même tour partent en parallèle : ceux du panier passent l'un après l'autre.
+      const run = queue.then(async () => (name === "ajouter_au_panier" ? { resultat: await changeCart(ctx, "add", args ?? {}) } : (await runShopCartTool(ctx, name, args)) ?? {}));
+      queue = run.catch(() => undefined);
+      return run;
+    }
     const answer = await runChat({
-      system: shopSystemPrompt(),
+      system: shopSystemPrompt(new Date(), locale),
       tools: SHOP_WEB_TOOLS,
       exec: async (name, args) => {
-        const result = await runShopTool(name, args);
-        const payload = result.resultat && typeof result.resultat === "object" ? result.resultat as Record<string, unknown> : null;
-        const action = payload?.actionPanier as AssistantCartAction | undefined;
-        if (name === "ajouter_au_panier" && action && cartActions.length < 4) cartActions.push(action);
-        return result;
+        const out = await execTool(name, args);
+        return display ? withDisplayPrices(out, display) : out;
       },
-      history,
-      thinking: "minimal",
+      history: withCart(history, ctx),
+      thinking: "low",
     });
-    return { ok: true, text: answer.text, ...(cartActions.length ? { cartActions } : {}) };
+    return { ok: true, text: answer.text, ...(ctx.actions.length ? { cartActions: ctx.actions } : {}), ...(ctx.order ? { order: ctx.order } : {}) };
   } catch (e) {
     console.error("[assistant boutique]", e);
     const timeout = e instanceof Error && e.name === "TimeoutError";

@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "./auth-guard";
 import { logActivity } from "@/lib/activity-log";
 import { formatPrice } from "@/lib/currency";
-import { nextReference, notifyResellerOfCredit, parseItems, resellerDebt } from "@/lib/goods-credit";
+import { adjustedCredit, nextReference, notifyResellerOfCredit, parseItems, resellerDebt } from "@/lib/goods-credit";
 
 export type GoodsCreditState = { ok: boolean; error?: string; message?: string; id?: string };
 
@@ -134,4 +134,65 @@ export async function cancelGoodsCredit(_prev: GoodsCreditState, fd: FormData): 
   await notifyResellerOfCredit(r.consultantId, "Crédit marchandises annulé", `Le crédit ${r.reference} a été annulé (${note}).`);
   refresh(id);
   return { ok: true, message: "Crédit annulé." };
+}
+
+/**
+ * Modification d'un crédit par l'admin : montant confié, échéance, note, lot de produits.
+ * Le déjà remboursé est conservé ; le reste dû est recalculé et la modification est inscrite au journal.
+ */
+export async function updateGoodsCredit(_prev: GoodsCreditState, fd: FormData): Promise<GoodsCreditState> {
+  const session = await requireAdmin("revendeurs");
+  const id = String(fd.get("creditId") ?? "");
+  const reason = String(fd.get("reason") ?? "").trim().slice(0, 200);
+  if (reason.length < 3) return { ok: false, error: "Indiquez le motif de la modification." };
+  let items = [] as ReturnType<typeof parseItems>;
+  try {
+    items = parseItems(JSON.parse(String(fd.get("items") ?? "[]"))).filter((i) => i.qty > 0);
+  } catch {
+    return { ok: false, error: "Lot de produits illisible : rechargez la page." };
+  }
+  const newAmount = money(fd.get("amount"));
+  const dueRaw = String(fd.get("dueDate") ?? "");
+  const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(dueRaw) ? new Date(`${dueRaw}T23:59:00`) : null;
+  const notes = String(fd.get("notes") ?? "").trim().slice(0, 500) || null;
+
+  const r = await prisma.$transaction(async (tx) => {
+    const c = await tx.goodsCredit.findUnique({ where: { id }, select: { amount: true, repaid: true, balance: true, status: true, reference: true, consultantId: true, dueDate: true, notes: true, items: true } });
+    if (!c) return { error: "Crédit introuvable." };
+    if (c.status === "ANNULE") return { error: "Un crédit annulé ne peut plus être modifié." };
+    const adj = adjustedCredit(c, newAmount);
+    if ("error" in adj) return { error: adj.error };
+    const changes: string[] = [];
+    if (newAmount !== c.amount) changes.push(`montant confié ${formatPrice(c.amount)} → ${formatPrice(newAmount)}`);
+    const oldDue = c.dueDate?.toISOString().slice(0, 10) ?? "";
+    const newDue = dueDate?.toISOString().slice(0, 10) ?? "";
+    if (oldDue !== newDue) changes.push(newDue ? `échéance ${dueDate!.toLocaleDateString("fr-FR")}` : "échéance retirée");
+    if ((c.notes ?? null) !== notes) changes.push("note");
+    if (JSON.stringify(parseItems(c.items)) !== JSON.stringify(items)) changes.push("lot de produits");
+    if (!changes.length) return { error: "Aucun changement." };
+    const status = adj.balance === 0 ? "SOLDE" : "EN_COURS";
+    await tx.goodsCreditDeduction.create({
+      data: { creditId: id, kind: "AJUSTEMENT", amount: -adj.delta, balanceBefore: c.balance, balanceAfter: adj.balance, note: `${changes.join(" · ")} · motif : ${reason}`, createdById: session.user?.id ?? null },
+    });
+    await tx.goodsCredit.update({
+      where: { id },
+      data: {
+        amount: newAmount,
+        balance: adj.balance,
+        dueDate,
+        notes,
+        items: items as import("@prisma/client").Prisma.InputJsonValue,
+        status,
+        closedAt: status === "SOLDE" ? (c.status === "SOLDE" ? undefined : new Date()) : null,
+      },
+    });
+    return { reference: c.reference, consultantId: c.consultantId, balance: adj.balance, amountChanged: newAmount !== c.amount, changes };
+  });
+  if ("error" in r) return { ok: false, error: r.error };
+  await logActivity(session, `Crédit ${r.reference} modifié : ${r.changes.join(", ")} (${reason})`, "GoodsCredit", id);
+  if (r.amountChanged) {
+    await notifyResellerOfCredit(r.consultantId, "Crédit marchandises modifié", `Le crédit ${r.reference} a été modifié par JAMAAL (${reason}). Reste dû sur ce crédit : ${formatPrice(r.balance)}. Total dû : ${formatPrice(await resellerDebt(r.consultantId))}.`);
+  }
+  refresh(id);
+  return { ok: true, message: `Crédit modifié. Reste dû : ${formatPrice(r.balance)}.` };
 }
