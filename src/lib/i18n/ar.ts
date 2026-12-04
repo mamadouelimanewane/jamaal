@@ -1293,4 +1293,7 @@ export const AR: Record<string, string> = {
   "Commande passée": "تم تقديم الطلب",
   "Vous êtes dans la boutique de {v0}.": "أنت في متجر {v0}.",
   "Bonjour {v0}, je viens de votre boutique JAMAAL.": "مرحبًا {v0}، أتواصل معك من متجرك على JAMAAL.",
+  "Code de parrainage (facultatif)": "رمز الإحالة (اختياري)",
+  "Quelqu'un vous a invité·e ? Indiquez son code. Pas de code ? Laissez vide : JAMAAL vous attribue un parrain qui vous accompagnera.": "هل دعاك أحد؟ أدخل رمزه. ليس لديك رمز؟ اتركه فارغًا: ستعيّن لك JAMAAL مرشدًا يرافقك.",
+  "attribué par JAMAAL": "تعيّنه JAMAAL",
 };

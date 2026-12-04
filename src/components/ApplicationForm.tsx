@@ -80,7 +80,7 @@ export function ApplicationForm({ sponsorCode = "", sponsorName = null, protocol
   }
 
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setF((v) => ({ ...v, [k]: e.target.value }));
-  const filled = fillProtocol(protocol.text, { nom: f.name, piece: pieceLabel(f.idType, f.idNumber), adresse: f.address, telephone: f.phone, code_parrain: f.sponsorCode.toLowerCase() });
+  const filled = fillProtocol(protocol.text, { nom: f.name, piece: pieceLabel(f.idType, f.idNumber), adresse: f.address, telephone: f.phone, code_parrain: f.sponsorCode.toLowerCase() || t("attribué par JAMAAL") });
 
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -212,11 +212,10 @@ export function ApplicationForm({ sponsorCode = "", sponsorName = null, protocol
       ) : (
         <>
           <div className="sm:col-span-2">
-            <label htmlFor="sponsorCode" className={label}>{t("Code de parrainage *")}</label>
-            <input id="sponsorCode" name="sponsorCode" value={f.sponsorCode} onChange={set("sponsorCode")} required minLength={2} maxLength={48} placeholder={t("ex. aminata")} className={input} />
+            <label htmlFor="sponsorCode" className={label}>{t("Code de parrainage (facultatif)")}</label>
+            <input id="sponsorCode" name="sponsorCode" value={f.sponsorCode} onChange={set("sponsorCode")} maxLength={48} placeholder={t("ex. aminata")} className={input} />
             <p className="mt-1.5 text-xs text-navy/70">
-              {t("Demandez-le à la personne qui vous a invité·e. Pas de parrain ?")}{" "}
-              <a href={whatsappLink(siteWa.number, "Bonjour JAMAAL, je souhaite devenir consultant·e mais je n'ai pas de code de parrainage.")} target="_blank" rel="noopener noreferrer" className="font-semibold text-rose-dark underline">{t("Demandez un code à JAMAAL")}</a>.
+              {t("Quelqu'un vous a invité·e ? Indiquez son code. Pas de code ? Laissez vide : JAMAAL vous attribue un parrain qui vous accompagnera.")}
             </p>
           </div>
           <div className="sm:col-span-2">

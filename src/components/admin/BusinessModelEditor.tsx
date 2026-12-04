@@ -603,7 +603,7 @@ export function BusinessModelEditor({
             <div className="flex flex-col gap-4">
               <NumberField label="Parrains maximum par Leader" name="maxParrainsPerLeader" value={model.maxParrainsPerLeader} onChange={set} step="1" hint="0 = illimité." />
               <NumberField label="Consultants maximum par Parrain" name="maxConsultantsPerParrain" value={model.maxConsultantsPerParrain} onChange={set} step="1" hint="0 = illimité. Au-delà, le candidat doit utiliser le code d'un autre membre." />
-              <p className="text-sm text-navy/80">Le code de parrainage est obligatoire pour toute candidature.</p>
+              <p className="text-sm text-navy/80">Code de parrainage facultatif : sans code, le candidat reçoit un parrain à tour de rôle (même ville d&apos;abord, équipe pas encore pleine), modifiable dans Candidatures.</p>
             </div>
             <fieldset>
               <legend className="text-sm font-medium text-ink">Moyens de paiement acceptés</legend>

@@ -10,7 +10,8 @@ export const applicationSchema = z.object({
   country: text(60).default("Sénégal"),
   experience: text(500).optional().default(""),
   motivation: text(1000).optional().default(""),
-  sponsorCode: text(48).min(2, "Le code de parrainage est obligatoire : demandez-le à la personne qui vous a présenté JAMAAL."),
+  // Facultatif : sans code, un parrain est attribué automatiquement (rotation), modifiable par l'admin.
+  sponsorCode: text(48).optional().default(""),
   acceptTerms: z.literal(true, { error: "Vous devez accepter d'être recontacté·e." }),
   address: text(300).min(8, "Indiquez votre adresse complète (quartier, rue, ville)."),
   idType: z.enum(["CNI", "PASSEPORT", "CEDEAO"], { error: "Choisissez le type de pièce d'identité." }),

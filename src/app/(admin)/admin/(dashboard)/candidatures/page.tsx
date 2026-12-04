@@ -106,6 +106,8 @@ export default async function CandidaturesPage({ searchParams }: { searchParams:
                   <p className="font-semibold text-navy">{a.name}</p>
                   <p className="text-xs text-navy/70">{a.createdAt.toLocaleDateString("fr-FR")}</p>
                   {a.sponsorCode && <p className="text-xs text-navy/70">Code : {a.sponsorCode}{a.status === "NOUVELLE" ? (resolved.get(a.id) ? ` → ${resolved.get(a.id)!.name}` : " (inconnu ou inactif)") : ""}</p>}
+                  {a.sponsorAuto && <p className="mt-0.5 inline-block rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-900">Parrain attribué automatiquement</p>}
+                  {!a.sponsorCode && a.status === "NOUVELLE" && <p className="mt-0.5 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">Parrain à choisir</p>}
                   {a.status === "NOUVELLE" && (
                     <form action={setApplicationSponsor.bind(null, a.id)} className="mt-1.5 flex gap-1">
                       <select name="sponsorCode" defaultValue="" required className="max-w-[10rem] rounded-lg border border-line px-1.5 py-1 text-xs" aria-label="Changer de parrain">

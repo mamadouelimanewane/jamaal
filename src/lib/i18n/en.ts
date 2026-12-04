@@ -1302,4 +1302,7 @@ export const EN: Record<string, string> = {
   "Commande passée": "Order placed",
   "Vous êtes dans la boutique de {v0}.": "You are in {v0}'s shop.",
   "Bonjour {v0}, je viens de votre boutique JAMAAL.": "Hello {v0}, I'm coming from your JAMAAL shop.",
+  "Code de parrainage (facultatif)": "Referral code (optional)",
+  "Quelqu'un vous a invité·e ? Indiquez son code. Pas de code ? Laissez vide : JAMAAL vous attribue un parrain qui vous accompagnera.": "Someone invited you? Enter their code. No code? Leave it empty: JAMAAL will assign you a sponsor to support you.",
+  "attribué par JAMAAL": "assigned by JAMAAL",
 };

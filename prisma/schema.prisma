@@ -885,6 +885,8 @@ model ConsultantApplication {
   experience   String?
   motivation   String?
   sponsorCode  String?
+  /// Parrain attribué automatiquement (candidature sans code) ; l'admin peut le changer.
+  sponsorAuto  Boolean           @default(false)
   status       ApplicationStatus @default(NOUVELLE)
   adminNote    String?
   consultantId String?

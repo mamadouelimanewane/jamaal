@@ -1224,4 +1224,7 @@ export const IT: Record<string, string> = {
   "Commande passée": "Ordine effettuato",
   "Vous êtes dans la boutique de {v0}.": "Sei nel negozio di {v0}.",
   "Bonjour {v0}, je viens de votre boutique JAMAAL.": "Ciao {v0}, vengo dal tuo negozio JAMAAL.",
+  "Code de parrainage (facultatif)": "Codice di invito (facoltativo)",
+  "Quelqu'un vous a invité·e ? Indiquez son code. Pas de code ? Laissez vide : JAMAAL vous attribue un parrain qui vous accompagnera.": "Qualcuno ti ha invitato? Inserisci il suo codice. Nessun codice? Lascia vuoto: JAMAAL ti assegnerà uno sponsor che ti accompagnerà.",
+  "attribué par JAMAAL": "assegnato da JAMAAL",
 };

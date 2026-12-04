@@ -14,7 +14,7 @@ export function installUrl(activationUrl: string): string | null {
   }
 }
 
-export function acceptanceMessage(r: { name: string; sponsorName: string | null; activationUrl: string; shopUrl: string | null }): string {
+export function acceptanceMessage(r: { name: string; sponsorName: string | null; activationUrl: string; shopUrl: string | null; code?: string | null }): string {
   const first = r.name.trim().split(/\s+/)[0] || r.name;
   return [
     `Bonjour ${first}, bonne nouvelle : votre candidature JAMAAL est acceptée ! 🎉`,
@@ -23,6 +23,7 @@ export function acceptanceMessage(r: { name: string; sponsorName: string | null;
     `1️⃣ Activez votre espace et choisissez votre mot de passe (lien valable 7 jours) : ${r.activationUrl}`,
     installUrl(r.activationUrl) ? `2️⃣ Installez l'application JAMAAL sur votre téléphone (icône sur l'écran d'accueil) : ${installUrl(r.activationUrl)}` : "",
     r.shopUrl ? `3️⃣ Votre lien de vente personnel : ${r.shopUrl}` : "",
+    r.code ? `4️⃣ Votre code de parrainage : ${r.code} (à donner aux personnes que vous invitez à devenir revendeur)` : "",
     "",
     "Une question ? Répondez simplement à ce message.",
   ]
@@ -30,7 +31,7 @@ export function acceptanceMessage(r: { name: string; sponsorName: string | null;
     .join("\n");
 }
 
-export function acceptanceWhatsAppUrl(r: { name: string; phone: string; sponsorName: string | null; activationUrl: string; shopUrl: string | null }): string | undefined {
+export function acceptanceWhatsAppUrl(r: { name: string; phone: string; sponsorName: string | null; activationUrl: string; shopUrl: string | null; code?: string | null }): string | undefined {
   const number = canonicalizePhone(r.phone);
   return number.length >= 8 ? `https://wa.me/${number}?text=${encodeURIComponent(acceptanceMessage(r))}` : undefined;
 }

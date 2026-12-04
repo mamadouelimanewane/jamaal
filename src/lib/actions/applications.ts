@@ -20,6 +20,7 @@ import { getProtocol, textHash } from "@/lib/protocol-store";
 import { alertNewTeamMember } from "@/lib/whatsapp/alerts";
 import { notifyResellerWelcome } from "@/lib/whatsapp/welcome";
 import { normalizeSponsorCode, resolveSponsorCode } from "@/lib/sponsor-codes";
+import { pickAutoSponsor } from "@/lib/sponsor-rotation";
 import { effectiveSponsorCode, INVITE_COOKIE, inviteCode } from "@/lib/invite-lock";
 import { acceptanceWhatsAppUrl } from "@/lib/acceptance-message";
 
@@ -85,13 +86,19 @@ async function submitApplicationUnsafe(_prev: ApplicationState, formData: FormDa
     return { ok: false, error: "Le protocole vient d'être mis à jour : rechargez la page, relisez-le et signez de nouveau." };
   }
 
-  // Parrainage obligatoire : le code doit être celui d'un membre actif qui a encore de la place.
-  const sponsorCode = normalizeSponsorCode(d.sponsorCode);
-  const sponsor = await resolveSponsorCode(sponsorCode);
-  if (!sponsor) return { ok: false, error: "Ce code de parrainage n'existe pas ou n'est plus actif. Vérifiez-le auprès de votre parrain." };
-  const capacity = await sponsorCapacity(sponsor.id, await getBusinessModel());
-  if (!capacity.ok) {
-    return { ok: false, error: sponsorRefusal(sponsor.name, capacity) };
+  // Code de parrainage saisi : il doit être celui d'un membre actif qui a encore de la place.
+  // Pas de code (inscription depuis le site ou une campagne) : parrain attribué à tour de rôle.
+  let sponsorCode: string | null = normalizeSponsorCode(d.sponsorCode);
+  let sponsorAuto = false;
+  if (sponsorCode) {
+    const sponsor = await resolveSponsorCode(sponsorCode);
+    if (!sponsor) return { ok: false, error: "Ce code de parrainage n'existe pas ou n'est plus actif. Vérifiez-le, ou laissez le champ vide : un parrain vous sera attribué." };
+    const capacity = await sponsorCapacity(sponsor.id, await getBusinessModel());
+    if (!capacity.ok) return { ok: false, error: sponsorRefusal(sponsor.name, capacity) };
+  } else {
+    const auto = await pickAutoSponsor(d.city).catch(() => null);
+    sponsorCode = auto?.slug ?? null;
+    sponsorAuto = !!auto;
   }
 
   // Pas de doublon en attente pour le même e-mail.
@@ -101,7 +108,7 @@ async function submitApplicationUnsafe(_prev: ApplicationState, formData: FormDa
   });
   if (pending) return { ok: true, applicant: { name: d.name, city: d.city, phone: d.phone } };
 
-  const signedText = fillProtocol(protocol.text, { nom: d.name, piece: pieceLabel(d.idType, d.idNumber), adresse: d.address, telephone: d.phone, code_parrain: sponsorCode });
+  const signedText = fillProtocol(protocol.text, { nom: d.name, piece: pieceLabel(d.idType, d.idNumber), adresse: d.address, telephone: d.phone, code_parrain: sponsorCode ?? "attribué par JAMAAL" });
   await prisma.consultantApplication.create({
     data: {
       name: d.name,
@@ -112,6 +119,7 @@ async function submitApplicationUnsafe(_prev: ApplicationState, formData: FormDa
       experience: d.experience || null,
       motivation: d.motivation || null,
       sponsorCode,
+      sponsorAuto,
       address: d.address,
       idType: d.idType,
       idNumber: d.idNumber.toUpperCase(),
@@ -142,7 +150,7 @@ async function submitApplicationUnsafe(_prev: ApplicationState, formData: FormDa
       data: admins.map((a) => ({
         userId: a.id,
         title: "Nouvelle candidature consultant",
-        message: `${d.name} (${d.city}) souhaite devenir consultant·e.`,
+        message: `${d.name} (${d.city}) souhaite devenir consultant·e.${sponsorAuto ? ` Parrain attribué automatiquement : ${sponsorCode}.` : !sponsorCode ? " Parrain à choisir." : ""}`,
       })),
     });
   }
@@ -259,7 +267,7 @@ export async function approveApplication(id: string, opts: { allowIncomplete?: b
           from,
           to: [email],
           subject: "Bienvenue chez JAMAAL — activez votre espace consultant",
-          html: `<p>Bonjour ${esc(app.name)},</p><p>Votre candidature a été acceptée. Choisissez votre mot de passe (lien valable 7 jours) :</p><p><a href="${activationUrl}">Activer mon espace consultant</a></p><p>Installez aussi l'application JAMAAL sur votre téléphone (icône sur l'écran d'accueil) : <a href="${siteUrl}/admin/installer">installer l'application</a></p><p>Votre lien de vente personnel : ${siteUrl}/c/${slug}</p>`,
+          html: `<p>Bonjour ${esc(app.name)},</p><p>Votre candidature a été acceptée. Choisissez votre mot de passe (lien valable 7 jours) :</p><p><a href="${activationUrl}">Activer mon espace consultant</a></p><p>Installez aussi l'application JAMAAL sur votre téléphone (icône sur l'écran d'accueil) : <a href="${siteUrl}/admin/installer">installer l'application</a></p><p>Votre lien de vente personnel : ${siteUrl}/c/${slug}</p><p>Votre code de parrainage : <strong>${slug}</strong> (à donner aux personnes que vous invitez à devenir revendeur).</p>`,
         }),
       });
       emailed = res.ok;
@@ -271,7 +279,7 @@ export async function approveApplication(id: string, opts: { allowIncomplete?: b
   // Pas de revalidation de /admin/candidatures ici : elle ferait disparaître la ligne (et le lien
   // d'activation affiché par le composant) avant que l'admin ait pu le copier.
   revalidatePath("/admin/consultants");
-  const whatsappUrl = acceptanceWhatsAppUrl({ name: app.name, phone: app.phone, sponsorName: sponsor.name, activationUrl, shopUrl: `${siteUrl}/c/${slug}` });
+  const whatsappUrl = acceptanceWhatsAppUrl({ name: app.name, phone: app.phone, sponsorName: sponsor.name, activationUrl, shopUrl: `${siteUrl}/c/${slug}`, code: slug });
   return { ok: true, activationUrl, emailed, whatsappUrl };
 }
 
@@ -300,6 +308,7 @@ export async function resendAcceptance(id: string): Promise<ApproveResult> {
     sponsorName: consultant.sponsor?.name ?? null,
     activationUrl,
     shopUrl: consultant.slug ? `${siteUrl}/c/${consultant.slug}` : null,
+    code: consultant.slug,
   });
   return { ok: true, activationUrl, emailed: false, whatsappUrl };
 }
@@ -322,7 +331,7 @@ export async function setApplicationSponsor(id: string, formData: FormData): Pro
   const code = normalizeSponsorCode(String(formData.get("sponsorCode") ?? ""));
   const sponsor = await resolveSponsorCode(code);
   if (!sponsor) return redirect(`/admin/candidatures?erreur=${encodeURIComponent(`Code « ${code} » inconnu ou inactif.`)}`);
-  await prisma.consultantApplication.updateMany({ where: { id, status: "NOUVELLE" }, data: { sponsorCode: code } });
+  await prisma.consultantApplication.updateMany({ where: { id, status: "NOUVELLE" }, data: { sponsorCode: code, sponsorAuto: false } });
   await logActivity(session, `Parrain de la candidature changé : ${sponsor.name}`, "ConsultantApplication", id);
   revalidatePath("/admin/candidatures");
 }
