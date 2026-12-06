@@ -111,14 +111,12 @@ export default async function AdminConsultantsPage({ searchParams }: { searchPar
                     <RankBadge rank={info?.rank ?? null} />
                   </td>
                   <td className="px-4 py-3 font-medium text-navy">
-                    <a
-                      href={c.whatsapp}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <Link
+                      href={`/admin/consultants/${c.id}`}
                       className="hover:underline"
                     >
                       {c.name}
-                    </a>
+                    </Link>
                     <span className="ml-2 align-middle"><NetworkTitleBadge title={titleFromLoaded(c)} />{!c.sponsorId && c.rank && c.rank !== "LEADER" && <span className="ml-1.5 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900">libre</span>}</span>
                   </td>
                   <td className="px-4 py-3 text-navy/85">{c.city}</td>

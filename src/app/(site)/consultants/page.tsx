@@ -4,6 +4,7 @@ import { getConsultants } from "@/lib/db-content";
 import { getConsultantRankings } from "@/lib/ranking";
 import { RankBadge } from "@/components/admin/RankBadge";
 import { ListSearch } from "@/components/ListSearch";
+import { whatsappContactLink } from "@/lib/contact";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
@@ -39,24 +40,31 @@ export default async function ConsultantsPage() {
         <ListSearch target="consultants-list" total={sorted.length} placeholder={t("Rechercher un consultant : nom ou ville…")} />
       </div>
       <ul id="consultants-list" className="mt-5 flex flex-col gap-3">
-        {sorted.map((c) => (
-          <li
-            key={c.id}
-            data-search={`${c.name} ${c.city ?? ""}`}
-            className="flex items-center justify-between rounded-2xl border border-line bg-white p-4"
-          >
-            <div>
-              <div className="flex items-center gap-2">
-                <p className="font-semibold text-navy">{c.name}</p>
-                <RankBadge rank={rankById.get(c.id) ?? null} />
+        {sorted.map((c) => {
+          const contactUrl = whatsappContactLink(c.whatsapp);
+          return (
+            <li
+              key={c.id}
+              data-search={`${c.name} ${c.city ?? ""}`}
+              className="flex items-center justify-between rounded-2xl border border-line bg-white p-4"
+            >
+              <div>
+                <div className="flex items-center gap-2">
+                  <p className="font-semibold text-navy">{c.name}</p>
+                  <RankBadge rank={rankById.get(c.id) ?? null} />
+                </div>
+                <p className="text-xs text-navy/60">{c.city}</p>
               </div>
-              <p className="text-xs text-navy/60">{c.city}</p>
-            </div>
-            <a href={c.whatsapp} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-rose-dark">
-              {t("Contacter →")}
-            </a>
-          </li>
-        ))}
+              {contactUrl ? (
+                <a href={contactUrl} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-rose-dark">
+                  {t("Contacter →")}
+                </a>
+              ) : (
+                <span className="text-sm text-navy/50">{t("Contact indisponible")}</span>
+              )}
+            </li>
+          );
+        })}
         <li data-search-empty hidden className="rounded-2xl border border-dashed border-line p-6 text-center text-sm text-navy/65">
           {t("Aucun consultant ne correspond à cette recherche.")}
         </li>
