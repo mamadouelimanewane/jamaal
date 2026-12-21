@@ -9,6 +9,7 @@ import { DEPOSIT_PREFIX } from "@/lib/wallet";
 import { GIFT_PREFIX } from "@/lib/gift/gift";
 import { markOrderPaid } from "./mark-paid";
 import { getVersusPayment, isVersusRef, orderIdFromReference, rawVersusRef, versusCredentials } from "./versus";
+import { isOmPayRef } from "./om-pay";
 
 export type SettleResult = "paid" | "failed" | "pending" | "unknown";
 
@@ -24,7 +25,7 @@ export async function settleVersusPayment(id: string): Promise<SettleResult> {
     : isDeposit
     ? (await prisma.walletTransaction.findUnique({ where: { id: id.slice(DEPOSIT_PREFIX.length) }, select: { providerRef: true } }))?.providerRef
     : (await prisma.order.findUnique({ where: { id }, select: { paymentRef: true } }))?.paymentRef;
-  if (!stored) return "unknown";
+  if (!stored || isOmPayRef(stored)) return "unknown";
   // Paiement Wave en direct (référence sans préfixe « versus: ») : ce n'est pas un paiement Versus.
   if (!isVersusRef(stored) && /^cos-/i.test(stored)) return "unknown";
 

@@ -1,5 +1,6 @@
 import type { PaymentProvider } from "../types";
 import { payViaVersus, versusConfigured } from "../versus";
+import { omPayConfigured, prepareOmPay } from "../om-pay";
 
 /**
  * Le contrat Kwingo 2 / Orange Money Sénégal doit être intégré après validation de ses
@@ -10,12 +11,13 @@ import { payViaVersus, versusConfigured } from "../versus";
 export const orangeMoneyProvider: PaymentProvider = {
   id: "orange_money",
   label: "Orange Money",
-  description: versusConfigured()
+  description: omPayConfigured() ? "Paiement Orange Money via Sonatel, avec rapprochement manuel." : versusConfigured()
     ? "Paiement Orange Money vérifié par Versus."
     : "Orange Money sera proposé après validation de l’intégration officielle.",
-  available: versusConfigured(),
+  available: omPayConfigured() || versusConfigured(),
 
   async createPayment(input) {
+    if (omPayConfigured()) return prepareOmPay(input);
     if (versusConfigured()) return payViaVersus(input, "orange_money");
     throw new Error("Orange Money n’est pas activé : l’intégration Kwingo 2 doit être validée.");
   },

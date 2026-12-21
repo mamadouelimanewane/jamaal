@@ -14,6 +14,7 @@ import { takeOrderStock } from "@/lib/stock";
 import { runPayoutsForOrder } from "@/lib/payouts/engine";
 import { notifyOrderUpdate } from "@/lib/whatsapp/order-notify";
 import { safeMetaPurchase } from "@/lib/meta-capi";
+import { isOmPayRef } from "@/lib/payment/om-pay";
 
 type R = { ok: boolean; message?: string; error?: string };
 const ref = (id: string) => id.slice(-8).toUpperCase();
@@ -64,14 +65,14 @@ export async function quickCancelOrder(id: string): Promise<R> {
  */
 export async function quickMarkPaid(id: string): Promise<R> {
   const session = await requireAdmin("commandes");
-  const o = await prisma.order.findUnique({ where: { id }, select: { status: true, paymentStatus: true, installmentCount: true, isReservation: true, deliveryMode: true, deliveryStatus: true } });
+  const o = await prisma.order.findUnique({ where: { id }, select: { status: true, paymentStatus: true, paymentRef: true, installmentCount: true, isReservation: true, deliveryMode: true, deliveryStatus: true } });
   if (!o) return { ok: false, error: "Commande introuvable." };
   if (o.paymentStatus === "PAYE") return { ok: false, error: "Déjà payée." };
   if (o.status === "ANNULEE") return { ok: false, error: "Commande annulée." };
   if (o.installmentCount >= 2 || o.isReservation) return { ok: false, error: "Paiement en plusieurs fois ou réservation : réglez depuis la fiche de la commande." };
   const res = await prisma.order.updateMany({
     where: { id, paymentStatus: { not: "PAYE" } },
-    data: { paymentStatus: "PAYE", paidAt: new Date(), paymentRef: `manuel:${session.user?.id ?? "admin"}`, ...(o.status === "NON_PAYEE" || o.status === "EN_ATTENTE" ? { status: "CONFIRMEE" } : {}) },
+    data: { paymentStatus: "PAYE", paidAt: new Date(), paymentRef: isOmPayRef(o.paymentRef) ? o.paymentRef : `manuel:${session.user?.id ?? "admin"}`, ...(o.status === "NON_PAYEE" || o.status === "EN_ATTENTE" ? { status: "CONFIRMEE" } : {}) },
   });
   if (!res.count) return { ok: false, error: "Déjà payée." };
   if (o.deliveryMode === "LIVRAISON_JAMAAL" && !o.deliveryStatus) {
