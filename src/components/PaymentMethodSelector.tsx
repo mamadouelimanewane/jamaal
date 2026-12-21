@@ -7,6 +7,7 @@ export interface PaymentOption {
   id: PaymentProviderId;
   label: string;
   description: string;
+  preview?: boolean;
 }
 
 export function PaymentMethodSelector({
@@ -15,7 +16,7 @@ export function PaymentMethodSelector({
   onChange,
 }: {
   options: PaymentOption[];
-  value: PaymentProviderId;
+  value: PaymentProviderId | null;
   onChange: (id: PaymentProviderId) => void;
 }) {
   const t = useT();
@@ -40,7 +41,7 @@ export function PaymentMethodSelector({
             className="mt-1"
           />
           <span>
-            <span className="block text-sm font-semibold text-navy">{t(opt.label)}</span>
+            <span className="block text-sm font-semibold text-navy">{t(opt.label)} {opt.preview && <span className="ml-1 rounded-full bg-orange-100 px-2 py-0.5 text-xs text-orange-900">{t("En attente d’activation")}</span>}</span>
             <span className="block text-xs text-navy/50">{t(opt.description)}</span>
           </span>
         </label>

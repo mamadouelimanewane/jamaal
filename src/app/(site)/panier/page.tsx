@@ -95,8 +95,14 @@ export default function CartPage() {
     trackMeta("InitiateCheckout", { content_ids: items.map((i) => i.productId), value: total(), num_items: items.reduce((s, i) => s + i.quantity, 0) });
   }, [items, total]);
   const onlineOptions = (paymentOptions ?? []).filter((o) => o.id !== "cod");
+  const orangePreview = paymentOptions !== null && !paymentOptions.some((o) => o.id === "orange_money");
+  const orangeSelectedPreview = orangePreview && paymentMethod === "orange_money";
   const partChoices = installmentOffer && onlineOptions.length ? offeredCounts(grandTotal, installmentOffer) : [];
   const chosenParts = partChoices.includes(parts) ? parts : 1;
+  const checkoutOptions: PaymentOption[] = [
+    ...(chosenParts > 1 ? onlineOptions : paymentOptions ?? []),
+    ...(orangePreview && chosenParts === 1 ? [{ id: "orange_money" as const, label: "Orange Money", description: "Paiement web bientôt disponible.", preview: true }] : []),
+  ];
   const cartKey = items.map((i) => `${i.productId}|${i.volumeLabel}|${i.quantity}|${i.price}`).join(",");
   const hasItems = items.length > 0;
 
@@ -264,6 +270,10 @@ export default function CartPage() {
     }
     if (!paymentMethod) {
       setError("Aucun moyen de paiement n'est disponible pour le moment.");
+      return;
+    }
+    if (orangeSelectedPreview) {
+      setError("Orange Money sera disponible après activation par Sonatel. Choisissez un autre moyen de paiement ou WhatsApp.");
       return;
     }
     if (delivery.mode === "LIVRAISON") {
@@ -609,13 +619,12 @@ export default function CartPage() {
 
               {paymentOptions === null ? (
                 <p className="text-sm text-navy/70">{tr("Chargement des moyens de paiement…")}</p>
-              ) : paymentOptions.length && paymentMethod ? (
+              ) : checkoutOptions.length ? (
                 <>
-                  <PaymentMethodSelector
-                    options={chosenParts > 1 ? onlineOptions : paymentOptions}
-                    value={paymentMethod}
-                    onChange={setPaymentMethod}
-                  />
+                  <div id="choix-paiement" className="scroll-mt-24">
+                    <PaymentMethodSelector options={checkoutOptions} value={paymentMethod} onChange={setPaymentMethod} />
+                    {orangeSelectedPreview && <p role="status" className="mt-2 rounded-xl bg-orange-50 px-3 py-2 text-sm text-orange-900">{tr("Orange Money sera disponible après activation par Sonatel. Choisissez un autre moyen ou contactez-nous sur WhatsApp.")}</p>}
+                  </div>
                   {partChoices.length > 0 && installmentOffer && (
                     <fieldset className="rounded-xl border border-line bg-cream/40 px-3 py-3">
                       <legend className="px-1 text-xs font-semibold text-navy">{tr("Payer en plusieurs fois, sans frais")}</legend>
@@ -628,7 +637,7 @@ export default function CartPage() {
                             aria-checked={chosenParts === n}
                             onClick={() => {
                               setParts(n);
-                              if (n > 1 && paymentMethod === "cod" && onlineOptions[0]) setPaymentMethod(onlineOptions[0].id);
+                              if (n > 1 && (paymentMethod === "cod" || orangeSelectedPreview) && onlineOptions[0]) setPaymentMethod(onlineOptions[0].id);
                             }}
                             className={`min-h-10 rounded-full px-3.5 py-2 text-xs font-semibold ${chosenParts === n ? "bg-navy text-white" : "border border-line bg-white text-navy hover:bg-cream"}`}
                           >
@@ -677,20 +686,30 @@ export default function CartPage() {
 
             <button
               type="submit"
-              disabled={submitting || !paymentMethod}
+              disabled={submitting || !paymentMethod || orangeSelectedPreview}
               className="mt-5 w-full rounded-full bg-navy py-3 text-sm font-semibold text-white transition hover:bg-navy-light disabled:opacity-60"
             >
               {submitting ? tr("Redirection vers le paiement…") : paymentMethod === "cod" ? tr("Passer la commande") : chosenParts > 1 ? tr("Payer la 1re échéance ({v0})", { v0: formatPrice(splitAmounts(grandTotal, chosenParts)[0]) }) : tr("Payer")}
             </button>
 
             <p className="mt-3 text-center text-[11px] text-navy/40">
-              {paymentMethod === "cod"
+              {orangeSelectedPreview ? tr("Orange Money est en attente d’activation.") : paymentMethod === "cod"
                 ? tr("Règlement à la livraison.")
                 : tr("Vous serez dirigé directement vers le moyen de paiement choisi, avec le montant déjà indiqué : rien à ressaisir.")}
             </p>
             <div className="mt-4 border-t border-line pt-4 text-center">
               <p className="mb-2 text-[11px] text-navy/50">{tr("Vous préférez finaliser avec une conseillère ?")}</p>
-              <OrderOnWhatsApp lines={items.map((i) => `${i.quantity} × ${i.name} (${i.volumeLabel})`).concat(couponCode ? [`Code promo : ${couponCode}`] : [])} label={tr("Envoyer ce panier sur WhatsApp")} className="w-full" />
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" disabled={paymentOptions === null} aria-pressed={paymentMethod === "orange_money" && chosenParts === 1} onClick={() => {
+                  setParts(1);
+                  setPaymentMethod("orange_money");
+                  setError(null);
+                  document.getElementById("choix-paiement")?.scrollIntoView({ behavior: "smooth", block: "center" });
+                }} className="rounded-full bg-orange-600 px-3 py-3 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-60">
+                  {tr("Orange Money")}{orangePreview && <span className="block text-[11px] font-normal">{tr("En attente d’activation")}</span>}
+                </button>
+                <OrderOnWhatsApp lines={items.map((i) => `${i.quantity} × ${i.name} (${i.volumeLabel})`).concat(couponCode ? [`Code promo : ${couponCode}`] : [])} label={tr("Envoyer ce panier sur WhatsApp")} className="w-full px-2 text-xs sm:text-sm" />
+              </div>
             </div>
           </form>
         </div>
