@@ -1,0 +1,15 @@
+import { requireAdmin } from "@/lib/actions/auth-guard";
+import { listCommercialProfiles } from "@/lib/actions/commercial-agent";
+import { CommercialAgentWorkspace } from "@/components/admin/CommercialAgentWorkspace";
+import { getAccess } from "@/lib/access";
+import { allows } from "@/lib/permissions";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+export default async function CommercialAgentPage() {
+  const session = await requireAdmin("marketing", "read");
+  const profiles = await listCommercialProfiles();
+  const access = await getAccess(session.user.id);
+  return <CommercialAgentWorkspace initialProfiles={profiles} canSaveProfiles={allows(access?.perms ?? null, "marketing", "write")} />;
+}

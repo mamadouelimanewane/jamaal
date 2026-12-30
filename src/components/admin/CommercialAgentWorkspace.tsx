@@ -1,0 +1,81 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { BarChart3, Bot, BriefcaseBusiness, MapPin, PackageSearch, Save, ShieldCheck, Sparkles, UsersRound } from "lucide-react";
+import { runCommercialAgent, saveCommercialProfile, type CommercialAgentMode, type CommercialAgentResult, type CommercialProfile } from "@/lib/actions/commercial-agent";
+
+const modes: { id: CommercialAgentMode; title: string; description: string; icon: typeof BarChart3 }[] = [
+  { id: "diagnostic", title: "Diagnostic commercial", description: "Ventes, tendances et actions prioritaires", icon: BarChart3 },
+  { id: "audience", title: "Profil de marché", description: "Définir une cible par zone et objectif", icon: UsersRound },
+  { id: "products", title: "Conseil produits", description: "Trouver des produits du catalogue adaptés", icon: PackageSearch },
+  { id: "resellers", title: "Développer le réseau", description: "Repérer les zones prioritaires pour recruter", icon: BriefcaseBusiness },
+];
+
+export function CommercialAgentWorkspace({ initialProfiles, canSaveProfiles }: { initialProfiles: CommercialProfile[]; canSaveProfiles: boolean }) {
+  const [mode, setMode] = useState<CommercialAgentMode>("diagnostic");
+  const [objective, setObjective] = useState("");
+  const [city, setCity] = useState("");
+  const [category, setCategory] = useState("");
+  const [result, setResult] = useState<CommercialAgentResult | null>(null);
+  const [profiles, setProfiles] = useState(initialProfiles);
+  const [profileName, setProfileName] = useState("");
+  const [error, setError] = useState("");
+  const [pending, startTransition] = useTransition();
+
+  function analyze() {
+    setError(""); setResult(null);
+    startTransition(async () => {
+      try { setResult(await runCommercialAgent({ mode, objective, city, category })); }
+      catch (e) { setError(e instanceof Error ? e.message : "L'analyse n'a pas pu aboutir."); }
+    });
+  }
+
+  function save() {
+    setError("");
+    startTransition(async () => {
+      try {
+        const profile = await saveCommercialProfile({ name: profileName, mode, objective, city, category });
+        setProfiles((all) => [...all, profile]); setProfileName("");
+      } catch (e) { setError(e instanceof Error ? e.message : "Le profil n'a pas pu être enregistré."); }
+    });
+  }
+
+  return <div className="mx-auto max-w-6xl space-y-6">
+    <header>
+      <div className="flex items-center gap-3"><span className="rounded-2xl bg-emerald-700 p-3 text-white"><Bot size={24} /></span><div><p className="text-xs font-semibold uppercase tracking-[.2em] text-emerald-800">JAMAAL · Pôle commercial</p><h1 className="font-serif-display text-2xl font-semibold text-navy sm:text-3xl">Agents IA commerciaux</h1></div></div>
+      <p className="mt-3 max-w-3xl text-sm leading-6 text-navy/70">Analysez l’activité, préparez des profils de marché, obtenez des conseils issus du catalogue et priorisez le recrutement de revendeurs.</p>
+    </header>
+
+    <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Choisir un agent">
+      {modes.map(({ id, title, description, icon: Icon }) => <button key={id} type="button" onClick={() => { setMode(id); setResult(null); }} className={`rounded-2xl border p-4 text-left transition hover:border-emerald-700 ${mode === id ? "border-emerald-700 bg-emerald-50 ring-1 ring-emerald-700" : "border-line bg-white"}`}><Icon size={20} className={mode === id ? "text-emerald-800" : "text-navy/60"} /><span className="mt-3 block font-semibold text-navy">{title}</span><span className="mt-1 block text-xs leading-5 text-navy/60">{description}</span></button>)}
+    </section>
+
+    <section className="grid gap-5 lg:grid-cols-[minmax(280px,.8fr)_minmax(0,1.2fr)]">
+      <div className="rounded-2xl border border-line bg-white p-5 shadow-sm sm:p-6">
+        <h2 className="font-serif-display text-xl font-semibold text-navy">Paramètres de mission</h2>
+        <div className="mt-4 space-y-4">
+          <label className="block text-sm font-medium text-navy">Objectif commercial<textarea value={objective} onChange={(e) => setObjective(e.target.value)} rows={4} maxLength={600} placeholder="Ex. Mettre en avant des parfums frais accessibles pour la période de chaleur…" className="mt-1.5 w-full rounded-xl border border-line bg-cream/40 px-3 py-2.5 text-sm outline-none focus:border-emerald-700" /></label>
+          <label className="block text-sm font-medium text-navy"><span className="inline-flex items-center gap-1.5"><MapPin size={15} /> Zone ou ville</span><input value={city} onChange={(e) => setCity(e.target.value)} maxLength={80} placeholder="Dakar, Thiès, Saint-Louis…" className="mt-1.5 w-full rounded-xl border border-line bg-cream/40 px-3 py-2.5 text-sm outline-none focus:border-emerald-700" /></label>
+          <label className="block text-sm font-medium text-navy">Catégorie / famille produit<input value={category} onChange={(e) => setCategory(e.target.value)} maxLength={80} placeholder="Parfum, soin, frais, boisé…" className="mt-1.5 w-full rounded-xl border border-line bg-cream/40 px-3 py-2.5 text-sm outline-none focus:border-emerald-700" /></label>
+          <button onClick={analyze} disabled={pending} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-navy px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-navy/90 disabled:opacity-60"><Sparkles size={17} />{pending ? "Analyse en cours…" : "Lancer l’analyse"}</button>
+          <p className="text-xs text-navy/55">Ne saisissez pas de nom, numéro ou autre donnée personnelle. Les e-mails et numéros saisis sont retirés côté serveur. Le profil d’âge, de sexe ou d’instruction n’est pas déduit.</p>
+        </div>
+      </div>
+
+      <div className="min-h-72 rounded-2xl border border-line bg-white p-5 shadow-sm sm:p-6">
+        {!result && !error && <div className="flex min-h-60 flex-col items-center justify-center text-center"><span className="rounded-full bg-cream p-4 text-emerald-800"><Bot size={26} /></span><h2 className="mt-4 font-serif-display text-xl font-semibold text-navy">Prêt à travailler avec vous</h2><p className="mt-2 max-w-sm text-sm leading-6 text-navy/65">Choisissez un agent, précisez votre objectif puis lancez l’analyse pour obtenir des indicateurs et des pistes d’action.</p></div>}
+        {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div>}
+        {result && <div><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wider text-emerald-800">{result.aiUsed ? "Synthèse IA" : "Analyse JAMAAL"}</p><h2 className="mt-1 font-serif-display text-xl font-semibold text-navy">{result.title}</h2></div><span className="rounded-full bg-cream px-3 py-1 text-xs text-navy/65">{result.source}</span></div>
+          <p className="mt-4 text-sm leading-6 text-navy/80">{result.summary}</p>
+          <div className="mt-5 grid gap-2 sm:grid-cols-2">{result.facts.map((fact) => <div key={fact.label} className="rounded-xl bg-cream/60 p-3"><p className="text-xs text-navy/60">{fact.label}</p><p className="mt-1 break-words text-sm font-semibold text-navy">{fact.value}</p></div>)}</div>
+          <h3 className="mt-5 text-sm font-semibold text-navy">Pistes d’action</h3><ul className="mt-2 space-y-2">{result.recommendations.map((item, i) => <li key={`${i}-${item}`} className="flex gap-2 text-sm leading-6 text-navy/75"><span className="mt-2 size-1.5 shrink-0 rounded-full bg-emerald-700" />{item}</li>)}</ul>
+          {canSaveProfiles && <div className="mt-5 flex flex-col gap-2 border-t border-line pt-4 sm:flex-row"><input value={profileName} onChange={(e) => setProfileName(e.target.value)} placeholder="Nommer ce profil (facultatif)" className="min-h-10 min-w-0 flex-1 rounded-xl border border-line px-3 text-sm" /><button onClick={save} disabled={pending} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-emerald-800 px-3 text-sm font-semibold text-emerald-900 disabled:opacity-60"><Save size={15} />Enregistrer les paramètres</button></div>}
+        </div>}
+      </div>
+    </section>
+
+    <section className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 sm:p-5"><div className="flex gap-3"><ShieldCheck className="mt-0.5 shrink-0 text-emerald-800" size={19} /><div><h2 className="text-sm font-semibold text-navy">Respect des clients et validation humaine</h2><p className="mt-1 text-xs leading-5 text-navy/70">Les résultats clients sont agrégés. Aucun nom, numéro ou adresse client n’est transmis à l’IA. L’application ne prospecte et n’envoie aucun message. Pour bâtir des listes de contacts, il faudra d’abord enregistrer et vérifier le consentement explicite aux offres commerciales. La mission saisie est envoyée au fournisseur IA configuré pour générer sa synthèse.</p></div></div></section>
+
+    <section className="rounded-2xl border border-line bg-white p-5"><h2 className="font-serif-display text-lg font-semibold text-navy">Profils enregistrés</h2>{profiles.length ? <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{profiles.map((profile) => <button key={profile.id} onClick={() => { setMode(profile.mode); setObjective(profile.objective); setCity(profile.city); setCategory(profile.category); setProfileName(profile.name); setResult(null); }} className="rounded-xl border border-line p-3 text-left transition hover:border-emerald-700"><span className="block text-sm font-semibold text-navy">{profile.name}</span><span className="mt-1 block text-xs text-navy/60">{modes.find((item) => item.id === profile.mode)?.title}{profile.city ? ` · ${profile.city}` : ""}</span></button>)}</div> : <p className="mt-2 text-sm text-navy/60">Enregistrez une combinaison d’objectif, de zone et de catégorie après une analyse.</p>}</section>
+  </div>;
+}

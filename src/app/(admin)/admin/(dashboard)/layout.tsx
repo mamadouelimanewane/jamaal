@@ -2,7 +2,7 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { stopViewAsReseller } from "@/lib/actions/view-as";
 import { redirect } from "next/navigation";
-import { BadgePercent, BookOpen, Calculator,
+import { BadgePercent, BookOpen, BriefcaseBusiness, Calculator,
   ShieldCheck,
   LayoutDashboard,
   Package,
@@ -75,6 +75,7 @@ const adminGroups = [
     links: [
       { href: "/admin", label: "Tableau de bord", icon: LayoutDashboard },
       { href: "/admin/assistant", label: "Assistant IA", icon: Sparkles },
+      { href: "/admin/agent-commercial", label: "Agents commerciaux IA", icon: BriefcaseBusiness },
     ],
   },
   {
