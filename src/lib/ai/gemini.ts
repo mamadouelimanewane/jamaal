@@ -297,7 +297,7 @@ export function visionConfigured(env: Record<string, string | undefined> = proce
 
 /** Modèles de génération d'images Gemini, essayés dans l'ordre (GEMINI_IMAGE_MODEL d'abord). */
 export function imageModels(env: Record<string, string | undefined> = process.env): string[] {
-  return [...new Set([env.GEMINI_IMAGE_MODEL?.trim(), "gemini-2.5-flash-image", "gemini-3-pro-image-preview", "gemini-2.0-flash-preview-image-generation"].filter((m): m is string => !!m))];
+  return [...new Set([env.GEMINI_IMAGE_MODEL?.trim(), "gemini-nano-banana-3", "gemini-2.5-flash-image"].filter((m): m is string => !!m))];
 }
 
 /** Génère une image (Gemini). Renvoie le fichier, ou lève une erreur lisible. */
@@ -306,6 +306,26 @@ export async function generateImage(prompt: string, fetchImpl: typeof fetch = fe
   if (!key) throw new GeminiError("Génération d'images indisponible : ajoutez GOOGLE_AI_API_KEY dans Vercel.");
   let last = "aucun modèle n'a répondu";
   for (const model of imageModels()) {
+    // L'API Interactions est l'interface actuelle de Nano Banana et des modèles image récents.
+    try {
+      const res = await fetchImpl("https://generativelanguage.googleapis.com/v1beta/interactions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key, "Api-Revision": "2026-05-20" },
+        body: JSON.stringify({ model, input: prompt }),
+        signal: AbortSignal.timeout(55_000),
+      });
+      if (!res.ok) {
+        last = `${model} (Interactions) : ${res.status} ${(await res.text().catch(() => "")).slice(0, 160)}`;
+      } else {
+        const result = await res.json() as { steps?: { type?: string; content?: { type?: string; mime_type?: string; data?: string }[] }[] };
+        const img = result.steps?.filter((step) => step.type === "model_output").flatMap((step) => step.content ?? []).find((item) => item.type === "image" && item.data);
+        if (img?.data) return { data: new Uint8Array(Buffer.from(img.data, "base64")), mimeType: img.mime_type || "image/png", model };
+        last = `${model} (Interactions) : aucune image dans la réponse`;
+      }
+    } catch (e) {
+      last = `${model} (Interactions) : ${e instanceof Error ? e.message : "erreur"}`;
+    }
+    // Secours pour les modèles plus anciens qui exposent encore generateContent.
     try {
       const res = await fetchImpl(`${GEMINI_BASE_URL}/${encodeURIComponent(model)}:generateContent`, {
         method: "POST",
@@ -313,14 +333,11 @@ export async function generateImage(prompt: string, fetchImpl: typeof fetch = fe
         body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseModalities: ["TEXT", "IMAGE"] } }),
         signal: AbortSignal.timeout(55_000),
       });
-      if (!res.ok) {
-        last = `${model} : ${res.status} ${(await res.text().catch(() => "")).slice(0, 160)}`;
-        continue;
-      }
+      if (!res.ok) { last = `${model} (generateContent) : ${res.status} ${(await res.text().catch(() => "")).slice(0, 160)}`; continue; }
       const data = (await res.json()) as { candidates?: { content?: { parts?: { inlineData?: { mimeType?: string; data?: string } }[] } }[] };
       const img = data.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data)?.inlineData;
       if (img?.data) return { data: new Uint8Array(Buffer.from(img.data, "base64")), mimeType: img.mimeType || "image/png", model };
-      last = `${model} : aucune image dans la réponse (sujet refusé ?)`;
+      last = `${model} (generateContent) : aucune image dans la réponse (sujet refusé ?)`;
     } catch (e) {
       last = `${model} : ${e instanceof Error ? e.message : "erreur"}`;
     }
@@ -340,13 +357,36 @@ export async function generateVideo(prompt: string, options: { aspectRatio?: "9:
     body: JSON.stringify({
       model,
       input: prompt.slice(0, 4000),
-      response_format: { type: "video", aspect_ratio: options.aspectRatio ?? "9:16", duration: `${duration}s`, resolution: "720p" },
+      response_format: { type: "video", delivery: "uri", aspect_ratio: options.aspectRatio ?? "9:16", duration: `${duration}s`, resolution: "720p" },
+      store: true,
     }),
     signal: AbortSignal.timeout(240_000),
   });
   if (!response.ok) throw new GeminiError(`Génération vidéo refusée (${response.status}) : ${(await response.text().catch(() => "")).slice(0, 240)}`);
-  const result = await response.json() as { status?: string; steps?: { type?: string; content?: { type?: string; mime_type?: string; data?: string }[] }[] };
+  const result = await response.json() as { status?: string; steps?: { type?: string; content?: { type?: string; mime_type?: string; data?: string; uri?: string }[] }[] };
   const video = result.steps?.flatMap((step) => step.content ?? []).find((item) => item.type === "video" && item.data);
-  if (!video?.data) throw new GeminiError(result.status === "failed" ? "Gemini n’a pas pu créer cette vidéo. Modifiez la description puis réessayez." : "Gemini n’a retourné aucun fichier vidéo. Réessayez avec une description plus courte.");
-  return { data: new Uint8Array(Buffer.from(video.data, "base64")), mimeType: video.mime_type || "video/mp4", model };
+  if (video?.data) return { data: new Uint8Array(Buffer.from(video.data, "base64")), mimeType: video.mime_type || "video/mp4", model };
+  const videoUri = result.steps?.flatMap((step) => step.content ?? []).find((item) => item.type === "video")?.uri;
+  if (videoUri) {
+    const fileId = videoUri.match(/\/files\/([^/:?]+)/)?.[1];
+    if (!fileId) throw new GeminiError("Gemini a créé une vidéo, mais son adresse de fichier est illisible.");
+    const deadline = Date.now() + 210_000;
+    let state = "PROCESSING";
+    while (Date.now() < deadline) {
+      const info = await fetchImpl(`${GEMINI_BASE_URL}/files/${encodeURIComponent(fileId)}`, { headers: { "x-goog-api-key": key }, signal: AbortSignal.timeout(15_000) });
+      if (!info.ok) throw new GeminiError(`Impossible de vérifier le fichier vidéo Gemini (${info.status}).`);
+      const file = await info.json() as { state?: string; downloadUri?: string; uri?: string };
+      state = file.state ?? "PROCESSING";
+      if (state === "FAILED") throw new GeminiError("Gemini a signalé l’échec de la création vidéo. Réessayez avec une description plus courte.");
+      if (state === "ACTIVE") {
+        const downloadUrl = file.downloadUri ?? videoUri;
+        const download = await fetchImpl(downloadUrl, { headers: { "x-goog-api-key": key }, signal: AbortSignal.timeout(60_000) });
+        if (!download.ok) throw new GeminiError(`Gemini n’a pas pu télécharger la vidéo créée (${download.status}).`);
+        return { data: new Uint8Array(await download.arrayBuffer()), mimeType: download.headers.get("content-type") || "video/mp4", model };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+    }
+    throw new GeminiError("Gemini a pris trop de temps pour finaliser la vidéo. Réessayez dans quelques minutes.");
+  }
+  throw new GeminiError(result.status === "failed" ? "Gemini n’a pas pu créer cette vidéo. Modifiez la description puis réessayez." : `Gemini n’a retourné aucun fichier vidéo (${result.status ?? "statut inconnu"}).`);
 }
