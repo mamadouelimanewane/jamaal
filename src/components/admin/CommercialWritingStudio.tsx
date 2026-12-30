@@ -13,16 +13,16 @@ const formats: { id: CommercialDraftType; label: string; hint: string }[] = [
 ];
 const inputClass = "mt-1.5 min-h-10 w-full rounded-xl border border-line bg-white px-3 py-2 text-sm text-navy outline-none focus:border-emerald-700";
 
-export function CommercialWritingStudio({ canViewClients }: { canViewClients: boolean }) {
-  const [type, setType] = useState<CommercialDraftType>("prospectus");
-  const [objective, setObjective] = useState("");
-  const [product, setProduct] = useState("");
+export function CommercialWritingStudio({ canViewClients, workflowDraft, initialObjective, initialProduct, initialCity }: { canViewClients: boolean; workflowDraft: { title: string; content: string; aiUsed: boolean } | null; initialObjective: string; initialProduct: string; initialCity: string }) {
+  const [type, setType] = useState<CommercialDraftType>(workflowDraft ? "social_post" : "prospectus");
+  const [objective, setObjective] = useState(initialObjective);
+  const [product, setProduct] = useState(initialProduct);
   const [channel, setChannel] = useState("Tous les réseaux");
   const [tone, setTone] = useState("Chaleureux et professionnel");
-  const [draft, setDraft] = useState<{ title: string; content: string; aiUsed: boolean } | null>(null);
+  const [draft, setDraft] = useState<{ title: string; content: string; aiUsed: boolean } | null>(workflowDraft);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
-  const [city, setCity] = useState("");
+  const [city, setCity] = useState(initialCity);
   const [contacts, setContacts] = useState<InternalCommercialContact[] | null>(null);
   const [contactsError, setContactsError] = useState("");
   const [pending, startTransition] = useTransition();
@@ -71,7 +71,7 @@ export function CommercialWritingStudio({ canViewClients }: { canViewClients: bo
     return `https://wa.me/${phone}?text=${encodeURIComponent(personalized)}`;
   }
 
-  return <section className="rounded-2xl border border-line bg-white p-5 shadow-sm sm:p-6">
+  return <section id="atelier-redaction" className="rounded-2xl border border-line bg-white p-5 shadow-sm sm:p-6">
     <div className="flex items-start gap-3"><span className="rounded-xl bg-emerald-50 p-2.5 text-emerald-800"><FilePenLine size={21} /></span><div><p className="text-xs font-semibold uppercase tracking-[.16em] text-emerald-800">Atelier de rédaction</p><h2 className="mt-1 font-serif-display text-xl font-semibold text-navy">Préparer vos supports commerciaux</h2><p className="mt-1 max-w-3xl text-sm leading-6 text-navy/65">Rédigez un prospectus, une correspondance, un argumentaire ou un plan commercial. Les prix et détails de produits sont repris du catalogue JAMAAL lorsqu’ils correspondent à votre recherche.</p></div></div>
     <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(280px,.82fr)_minmax(0,1.18fr)]">
       <form onSubmit={generate} className="space-y-3.5">

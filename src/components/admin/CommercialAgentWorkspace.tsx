@@ -5,7 +5,7 @@ import Link from "next/link";
 import { CommercialWritingStudio } from "@/components/admin/CommercialWritingStudio";
 import { CommercialMediaStudio } from "@/components/admin/CommercialMediaStudio";
 import { BarChart3, Bot, BriefcaseBusiness, MapPin, PackageSearch, Save, ShieldCheck, Sparkles, UsersRound } from "lucide-react";
-import { listInternalCommercialContacts, runCommercialAgent, saveCommercialProfile, type CommercialAgentMode, type CommercialAgentResult, type CommercialProfile, type InternalCommercialContact } from "@/lib/actions/commercial-agent";
+import { listInternalCommercialContacts, prepareCommercialCampaign, runCommercialAgent, saveCommercialProfile, type CommercialAgentMode, type CommercialAgentResult, type CommercialProfile, type InternalCommercialContact } from "@/lib/actions/commercial-agent";
 
 const modes: { id: CommercialAgentMode; title: string; description: string; icon: typeof BarChart3 }[] = [
   { id: "diagnostic", title: "Diagnostic commercial", description: "Ventes, tendances et actions prioritaires", icon: BarChart3 },
@@ -25,6 +25,7 @@ export function CommercialAgentWorkspace({ initialProfiles, canSaveProfiles, can
   const [error, setError] = useState("");
   const [contacts, setContacts] = useState<InternalCommercialContact[] | null>(null);
   const [contactsError, setContactsError] = useState("");
+  const [workflow, setWorkflow] = useState<{ draft: { title: string; content: string; aiUsed: boolean }; visualPrompt: string } | null>(null);
   const [pending, startTransition] = useTransition();
 
   function analyze() {
@@ -32,6 +33,18 @@ export function CommercialAgentWorkspace({ initialProfiles, canSaveProfiles, can
     startTransition(async () => {
       try { setResult(await runCommercialAgent({ mode, objective, city, category })); }
       catch (e) { setError(e instanceof Error ? e.message : "L'analyse n'a pas pu aboutir."); }
+    });
+  }
+
+  function prepareWorkflow() {
+    setError(""); setResult(null); setWorkflow(null);
+    startTransition(async () => {
+      try {
+        const prepared = await prepareCommercialCampaign({ mode, objective, city, category });
+        setResult(prepared.analysis);
+        setWorkflow({ draft: prepared.draft, visualPrompt: prepared.visualPrompt });
+        window.setTimeout(() => document.getElementById("atelier-redaction")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+      } catch (cause) { setError(cause instanceof Error ? cause.message : "Le parcours de campagne n’a pas pu être préparé."); }
     });
   }
 
@@ -72,6 +85,8 @@ export function CommercialAgentWorkspace({ initialProfiles, canSaveProfiles, can
           <label className="block text-sm font-medium text-navy"><span className="inline-flex items-center gap-1.5"><MapPin size={15} /> Zone ou ville</span><input value={city} onChange={(e) => setCity(e.target.value)} maxLength={80} placeholder="Dakar, Thiès, Saint-Louis…" className="mt-1.5 w-full rounded-xl border border-line bg-cream/40 px-3 py-2.5 text-sm outline-none focus:border-emerald-700" /></label>
           <label className="block text-sm font-medium text-navy">Catégorie / famille produit<input value={category} onChange={(e) => setCategory(e.target.value)} maxLength={80} placeholder="Parfum, soin, frais, boisé…" className="mt-1.5 w-full rounded-xl border border-line bg-cream/40 px-3 py-2.5 text-sm outline-none focus:border-emerald-700" /></label>
           <button onClick={analyze} disabled={pending} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-navy px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-navy/90 disabled:opacity-60"><Sparkles size={17} />{pending ? "Analyse en cours…" : "Lancer l’analyse"}</button>
+          <button onClick={prepareWorkflow} disabled={pending} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:opacity-60"><Sparkles size={17} />{pending ? "Préparation en cours…" : "Préparer une campagne complète"}</button>
+          {workflow && <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3"><p className="text-xs font-semibold text-emerald-900">Parcours préparé</p><ol className="mt-2 space-y-1 text-xs leading-5 text-emerald-950"><li>1. Analyse de la cible et du marché prête.</li><li>2. Brouillon social généré, à relire et adapter.</li><li>3. Brief visuel transmis au studio image / vidéo.</li><li>4. Audience CRM disponible après vérification des contacts.</li></ol></div>}
           <p className="text-xs text-navy/55">Ne saisissez pas de nom, numéro ou autre donnée personnelle. Les e-mails et numéros saisis sont retirés côté serveur. Le profil d’âge, de sexe ou d’instruction n’est pas déduit.</p>
         </div>
       </div>
@@ -91,8 +106,8 @@ export function CommercialAgentWorkspace({ initialProfiles, canSaveProfiles, can
       </div>
     </section>
 
-    <CommercialWritingStudio canViewClients={canViewClients} />
-    {canSaveProfiles && <CommercialMediaStudio geminiReady={geminiReady} />}
+    <CommercialWritingStudio key={workflow ? `${workflow.draft.title}:${workflow.draft.content}` : "initial-draft"} canViewClients={canViewClients} workflowDraft={workflow?.draft ?? null} initialObjective={objective} initialProduct={category} initialCity={city} />
+    {canSaveProfiles && <CommercialMediaStudio key={workflow?.visualPrompt || "initial-visual"} geminiReady={geminiReady} initialPrompt={workflow?.visualPrompt ?? ""} initialProduct={category} />}
 
     <section className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 sm:p-5"><div className="flex gap-3"><ShieldCheck className="mt-0.5 shrink-0 text-emerald-800" size={19} /><div><h2 className="text-sm font-semibold text-navy">Utilisation des données JAMAAL</h2><p className="mt-1 text-xs leading-5 text-navy/70">Les agents analysent les tendances agrégées. Les admins autorisés peuvent ensuite afficher les clients, revendeurs et candidatures correspondants dans JAMAAL ; leurs coordonnées restent dans la plateforme et ne sont pas transmises au modèle IA. Les clients ayant répondu STOP sont exclus de la liste de suivi. Aucun message n’est envoyé automatiquement.</p></div></div></section>
 

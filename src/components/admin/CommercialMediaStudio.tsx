@@ -8,11 +8,11 @@ import { uploadMedia } from "@/lib/media-upload";
 
 const field = "mt-1.5 min-h-10 w-full rounded-xl border border-line bg-white px-3 py-2 text-sm text-navy outline-none focus:border-emerald-700";
 
-export function CommercialMediaStudio({ geminiReady }: { geminiReady: boolean }) {
+export function CommercialMediaStudio({ geminiReady, initialPrompt, initialProduct }: { geminiReady: boolean; initialPrompt: string; initialProduct: string }) {
   const [kind, setKind] = useState<"image" | "video">("image");
   const [source, setSource] = useState<"generate" | "upload">("generate");
-  const [prompt, setPrompt] = useState("");
-  const [product, setProduct] = useState("");
+  const [prompt, setPrompt] = useState(initialPrompt);
+  const [product, setProduct] = useState(initialProduct);
   const [aspectRatio, setAspectRatio] = useState<"1:1" | "9:16" | "16:9">("9:16");
   const [duration, setDuration] = useState(8);
   const [asset, setAsset] = useState<{ title: string; url: string; kind: "image" | "video" } | null>(null);
@@ -46,7 +46,7 @@ export function CommercialMediaStudio({ geminiReady }: { geminiReady: boolean })
     });
   }
 
-  return <section className="rounded-2xl border border-line bg-white p-5 shadow-sm sm:p-6">
+  return <section id="studio-visuel" className="rounded-2xl border border-line bg-white p-5 shadow-sm sm:p-6">
     <div className="flex items-start gap-3"><span className="rounded-xl bg-emerald-50 p-2.5 text-emerald-800"><ImagePlus size={21} /></span><div><p className="text-xs font-semibold uppercase tracking-[.16em] text-emerald-800">Studio visuel IA</p><h2 className="mt-1 font-serif-display text-xl font-semibold text-navy">Créer une image ou une vidéo</h2><p className="mt-1 max-w-3xl text-sm leading-6 text-navy/65">Décrivez la scène et choisissez le format. Les créations sont enregistrées automatiquement dans le kit marketing JAMAAL.</p></div></div>
     <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(280px,.82fr)_minmax(0,1.18fr)]">
       <div className="space-y-3.5">

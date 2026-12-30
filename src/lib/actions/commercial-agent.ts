@@ -237,3 +237,27 @@ export async function draftCommercialMaterial(input: { type: CommercialDraftType
     return { title: names[type], content: fallbackText, aiUsed: false };
   }
 }
+
+export type CommercialCampaignWorkflow = {
+  analysis: CommercialAgentResult;
+  draft: { title: string; content: string; aiUsed: boolean };
+  visualPrompt: string;
+};
+
+/** Prépare en une action l'analyse, le texte social et le brief visuel d'une mission commerciale. */
+export async function prepareCommercialCampaign(input: { mode: CommercialAgentMode; objective: string; city: string; category: string }): Promise<CommercialCampaignWorkflow> {
+  await requireAdmin("marketing", "read");
+  const objective = cleanText(input.objective, 600);
+  const city = cleanText(input.city, 80);
+  const category = cleanText(input.category, 80);
+  const analysis = await runCommercialAgent({ mode: input.mode, objective, city, category });
+  const draft = await draftCommercialMaterial({
+    type: "social_post",
+    objective: [objective, city && `Zone : ${city}`, category && `Catégorie : ${category}`, `Synthèse du marché : ${analysis.summary}`, `Pistes : ${analysis.recommendations.join(" ; ")}`].filter(Boolean).join("\n"),
+    product: category,
+    channel: "Facebook, Instagram, TikTok et WhatsApp",
+    tone: "Chaleureux et professionnel",
+  });
+  const visualPrompt = `Visuel vertical pour JAMAAL, campagne au Sénégal${city ? ` à ${city}` : ""}. ${category ? `Mettre en scène ${category} ` : "Mettre en scène un parfum ou un soin générique "}dans une composition élégante, lumière naturelle, identité chaleureuse et raffinée. Intention : ${objective || analysis.summary}. Sans texte lisible, sans logo inventé ni emballage de marque reproduit.`.slice(0, 1100);
+  return { analysis, draft, visualPrompt };
+}
