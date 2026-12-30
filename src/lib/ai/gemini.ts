@@ -327,3 +327,26 @@ export async function generateImage(prompt: string, fetchImpl: typeof fetch = fe
   }
   throw new GeminiError(`Image non générée (${last}).`);
 }
+
+/** Génère un clip publicitaire avec Gemini Omni Flash. */
+export async function generateVideo(prompt: string, options: { aspectRatio?: "9:16" | "16:9"; duration?: number } = {}, fetchImpl: typeof fetch = fetch): Promise<{ data: Uint8Array; mimeType: string; model: string }> {
+  const key = process.env.GOOGLE_AI_API_KEY;
+  if (!key) throw new GeminiError("Génération vidéo indisponible : ajoutez GOOGLE_AI_API_KEY dans Vercel.");
+  const duration = Math.max(3, Math.min(15, Math.round(options.duration ?? 8)));
+  const model = "gemini-omni-1.2-flash";
+  const response = await fetchImpl("https://generativelanguage.googleapis.com/v1beta/interactions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({
+      model,
+      input: prompt.slice(0, 4000),
+      response_format: { type: "video", aspect_ratio: options.aspectRatio ?? "9:16", duration: `${duration}s`, resolution: "720p" },
+    }),
+    signal: AbortSignal.timeout(240_000),
+  });
+  if (!response.ok) throw new GeminiError(`Génération vidéo refusée (${response.status}) : ${(await response.text().catch(() => "")).slice(0, 240)}`);
+  const result = await response.json() as { status?: string; steps?: { type?: string; content?: { type?: string; mime_type?: string; data?: string }[] }[] };
+  const video = result.steps?.flatMap((step) => step.content ?? []).find((item) => item.type === "video" && item.data);
+  if (!video?.data) throw new GeminiError(result.status === "failed" ? "Gemini n’a pas pu créer cette vidéo. Modifiez la description puis réessayez." : "Gemini n’a retourné aucun fichier vidéo. Réessayez avec une description plus courte.");
+  return { data: new Uint8Array(Buffer.from(video.data, "base64")), mimeType: video.mime_type || "video/mp4", model };
+}

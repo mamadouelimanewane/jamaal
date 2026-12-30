@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { CommercialWritingStudio } from "@/components/admin/CommercialWritingStudio";
+import { CommercialMediaStudio } from "@/components/admin/CommercialMediaStudio";
 import { BarChart3, Bot, BriefcaseBusiness, MapPin, PackageSearch, Save, ShieldCheck, Sparkles, UsersRound } from "lucide-react";
 import { listInternalCommercialContacts, runCommercialAgent, saveCommercialProfile, type CommercialAgentMode, type CommercialAgentResult, type CommercialProfile, type InternalCommercialContact } from "@/lib/actions/commercial-agent";
 
@@ -91,6 +92,7 @@ export function CommercialAgentWorkspace({ initialProfiles, canSaveProfiles, can
     </section>
 
     <CommercialWritingStudio />
+    {canSaveProfiles && <CommercialMediaStudio />}
 
     <section className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 sm:p-5"><div className="flex gap-3"><ShieldCheck className="mt-0.5 shrink-0 text-emerald-800" size={19} /><div><h2 className="text-sm font-semibold text-navy">Utilisation des données JAMAAL</h2><p className="mt-1 text-xs leading-5 text-navy/70">Les agents analysent les tendances agrégées. Les admins autorisés peuvent ensuite afficher les clients, revendeurs et candidatures correspondants dans JAMAAL ; leurs coordonnées restent dans la plateforme et ne sont pas transmises au modèle IA. Les clients ayant répondu STOP sont exclus de la liste de suivi. Aucun message n’est envoyé automatiquement.</p></div></div></section>
 
