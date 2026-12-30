@@ -37,3 +37,19 @@ export async function generateCommercialVisual(input: { kind: "image" | "video";
   await prisma.marketingAsset.create({ data: { title, fileUrl: blob.url, category: input.kind === "image" ? "Visuel IA" : "Vidéo IA", caption: prompt.slice(0, 1000) } });
   return { title, url: blob.url, kind: input.kind };
 }
+
+/** Enregistre dans le kit marketing une image ou vidéo déjà envoyée directement depuis le navigateur. */
+export async function registerCommercialUpload(input: { url: string; filename: string; kind: "image" | "video" }): Promise<{ title: string; url: string; kind: "image" | "video" }> {
+  await requireAdmin("marketing", "write");
+  const url = typeof input.url === "string" ? input.url.trim().slice(0, 1000) : "";
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { throw new Error("Adresse du fichier téléversé invalide."); }
+  if (parsed.protocol !== "https:" || !parsed.hostname.endsWith(".public.blob.vercel-storage.com") || !parsed.pathname.startsWith("/kit-marketing/")) throw new Error("Le fichier doit venir de l’espace kit marketing JAMAAL.");
+  const filename = clean(input.filename, 100);
+  const kind = input.kind === "video" ? "video" : "image";
+  const path = decodeURIComponent(parsed.pathname).toLowerCase();
+  if (kind === "video" ? !/\.(mp4|mov|webm)$/.test(path) : !/\.(jpe?g|png|webp|avif)$/.test(path)) throw new Error("Le format du fichier ne correspond pas au type sélectionné.");
+  const title = `${kind === "image" ? "Image" : "Vidéo"} importée — ${filename || "support commercial"}`.slice(0, 120);
+  await prisma.marketingAsset.create({ data: { title, fileUrl: url, category: kind === "image" ? "Image importée" : "Vidéo importée", caption: "Fichier téléversé depuis le studio commercial." } });
+  return { title, url, kind };
+}
