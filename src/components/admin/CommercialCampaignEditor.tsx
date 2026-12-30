@@ -2,8 +2,8 @@
 
 import { useState, useTransition } from "react";
 import Image from "next/image";
-import { Check, ClipboardCopy, Download, ExternalLink, FileUp, FolderOpen, ImagePlus, Sparkles, Trash2, Video } from "lucide-react";
-import { draftCommercialMaterial, listCommercialMediaAssets, type CommercialMediaAsset } from "@/lib/actions/commercial-agent";
+import { Check, ClipboardCopy, Download, Expand, ExternalLink, FileUp, FolderOpen, ImagePlus, Minimize2, Sparkles, Trash2, Video } from "lucide-react";
+import { draftCommercialMaterial, listCommercialMediaAssets, prepareCommercialCampaign, refineCommercialVisualBrief, type CommercialDraftType, type CommercialMediaAsset } from "@/lib/actions/commercial-agent";
 import { generateCommercialVisual, registerCommercialUpload } from "@/lib/actions/commercial-media";
 import { uploadMedia } from "@/lib/media-upload";
 
@@ -14,6 +14,16 @@ export function CommercialCampaignEditor({ initialDraft, initialPrompt, objectiv
   const [title, setTitle] = useState(initialDraft?.title ?? "Campagne JAMAAL");
   const [text, setText] = useState(initialDraft?.content ?? "");
   const [aiUsed, setAiUsed] = useState(initialDraft?.aiUsed ?? false);
+  const [campaignObjective, setCampaignObjective] = useState(objective);
+  const [campaignCity, setCampaignCity] = useState(city);
+  const [campaignProduct, setCampaignProduct] = useState(product);
+  const [audience, setAudience] = useState("");
+  const [offer, setOffer] = useState("");
+  const [tone, setTone] = useState("Chaleureux et professionnel");
+  const [supportType, setSupportType] = useState<CommercialDraftType>("social_post");
+  const [visualStyle, setVisualStyle] = useState("Élégant, lumière naturelle, chaleureux");
+  const [campaignInsight, setCampaignInsight] = useState("");
+  const [fullscreen, setFullscreen] = useState(false);
   const [channel, setChannel] = useState("Facebook");
   const [kind, setKind] = useState<"image" | "video">("image");
   const [prompt, setPrompt] = useState(initialPrompt);
@@ -27,14 +37,36 @@ export function CommercialCampaignEditor({ initialDraft, initialPrompt, objectiv
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [pending, startTransition] = useTransition();
 
+  function createCompleteSupport() {
+    setError(""); setNotice(""); setCampaignInsight("");
+    startTransition(async () => {
+      try {
+        const prepared = await prepareCommercialCampaign({ mode: "market_study", objective: campaignObjective, city: campaignCity, category: campaignProduct, audience, offer, channel, tone, draftType: supportType, visualStyle });
+        setTitle(prepared.draft.title); setText(prepared.draft.content); setAiUsed(prepared.draft.aiUsed); setPrompt(prepared.visualPrompt);
+        setCampaignInsight(`${prepared.analysis.summary}\n\nRecommandations :\n${prepared.analysis.recommendations.map((item, index) => `${index + 1}. ${item}`).join("\n")}`);
+        setNotice("Le texte, l’analyse et le brief visuel ont été préparés dans ce même éditeur.");
+      } catch (cause) { setError(cause instanceof Error ? cause.message : "La campagne complète n’a pas pu être créée."); }
+    });
+  }
+
   function generateText() {
     setError(""); setNotice("");
     startTransition(async () => {
       try {
-        const draft = await draftCommercialMaterial({ type: "social_post", objective: [objective, city && `Zone : ${city}`].filter(Boolean).join("\n"), product, channel, tone: "Chaleureux et professionnel" });
+        const draft = await draftCommercialMaterial({ type: supportType, objective: [campaignObjective, audience && `Audience visée : ${audience}`, offer && `Offre : ${offer}`, campaignCity && `Zone : ${campaignCity}`].filter(Boolean).join("\n"), product: campaignProduct, channel, tone });
         setTitle(draft.title); setText(draft.content); setAiUsed(draft.aiUsed);
         setNotice("Le texte est prêt dans le même brouillon que le média.");
       } catch (cause) { setError(cause instanceof Error ? cause.message : "Le texte n’a pas pu être rédigé."); }
+    });
+  }
+
+  function improveVisualBrief() {
+    setError(""); setNotice("");
+    startTransition(async () => {
+      try {
+        const result = await refineCommercialVisualBrief({ objective: campaignObjective, audience, city: campaignCity, product: campaignProduct, offer, channel, style: visualStyle, currentPrompt: prompt });
+        setPrompt(result.prompt); setNotice(result.aiUsed ? "L’agent IA a amélioré le brief visuel." : "Brief visuel adapté aux critères (modèle de secours). Vous pouvez le modifier.");
+      } catch (cause) { setError(cause instanceof Error ? cause.message : "L’agent n’a pas pu améliorer le brief visuel."); }
     });
   }
 
@@ -42,7 +74,7 @@ export function CommercialCampaignEditor({ initialDraft, initialPrompt, objectiv
     setError(""); setNotice("");
     startTransition(async () => {
       try {
-        const result = await generateCommercialVisual({ kind, prompt, product, aspectRatio, duration });
+        const result = await generateCommercialVisual({ kind, prompt, product: campaignProduct, aspectRatio, duration });
         if (!result.ok) { setError(result.error); return; }
         const selected = { id: `generated-${Date.now()}`, title: result.asset.title, url: result.asset.url, kind: result.asset.kind, createdAt: new Date().toISOString() };
         setAsset(selected); setAssets((current) => current ? [selected, ...current] : current);
@@ -91,17 +123,33 @@ export function CommercialCampaignEditor({ initialDraft, initialPrompt, objectiv
     void copyText();
   }
 
-  return <section id="editeur-campagne" className="scroll-mt-5 rounded-2xl border-2 border-emerald-200 bg-white p-5 shadow-sm sm:p-6">
-    <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-start gap-3"><span className="rounded-xl bg-emerald-50 p-2.5 text-emerald-800"><Sparkles size={21} /></span><div><p className="text-xs font-semibold uppercase tracking-[.16em] text-emerald-800">Éditeur de campagne</p><h2 className="mt-1 font-serif-display text-xl font-semibold text-navy">Texte et média dans le même brouillon</h2><p className="mt-1 max-w-3xl text-sm leading-6 text-navy/65">Composez le message, sélectionnez une image ou vidéo et vérifiez le rendu ici avant de diffuser.</p></div></div>{asset && <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900"><Check size={14} />Support associé</span>}</div>
+  return <div className={fullscreen ? "fixed inset-0 z-[120] overflow-y-auto bg-[#f3ebe1] p-2 sm:p-5" : ""}>
+    <section id="editeur-campagne" className={`scroll-mt-5 rounded-2xl border-2 border-emerald-200 bg-white p-5 shadow-sm sm:p-6 ${fullscreen ? "mx-auto min-h-full max-w-7xl" : ""}`}>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-start gap-3"><span className="rounded-xl bg-emerald-50 p-2.5 text-emerald-800"><Sparkles size={21} /></span><div><p className="text-xs font-semibold uppercase tracking-[.16em] text-emerald-800">Éditeur de campagne</p><h2 className="mt-1 font-serif-display text-xl font-semibold text-navy">Texte et média dans le même brouillon</h2><p className="mt-1 max-w-3xl text-sm leading-6 text-navy/65">L’IA peut analyser le marché, rédiger le support complet, améliorer chaque partie et créer le visuel.</p></div></div><div className="flex items-center gap-2">{asset && <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900"><Check size={14} />Support associé</span>}<button type="button" onClick={() => setFullscreen((value) => !value)} aria-label={fullscreen ? "Quitter le plein écran" : "Ouvrir en plein écran"} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-line px-3 text-xs font-semibold text-navy">{fullscreen ? <Minimize2 size={15} /> : <Expand size={15} />}{fullscreen ? "Réduire" : "Plein écran"}</button></div></div>
+    <div className="mt-5 rounded-xl border border-emerald-100 bg-emerald-50/50 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-sm font-semibold text-navy">Brief de campagne</h3><p className="mt-1 text-xs leading-5 text-navy/60">Choisissez les critères : l’agent s’en sert pour l’analyse, le texte et le visuel.</p></div><button type="button" onClick={createCompleteSupport} disabled={pending} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 text-xs font-semibold text-white disabled:opacity-60"><Sparkles size={15} />{pending ? "L’agent prépare…" : "Créer tout le support avec l’IA"}</button></div>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <label className="block text-xs font-semibold text-navy">Objectif<textarea value={campaignObjective} onChange={(event) => setCampaignObjective(event.target.value)} maxLength={500} rows={2} placeholder="Ex. faire découvrir les nouveautés" className={field} /></label>
+        <label className="block text-xs font-semibold text-navy">Audience visée<input value={audience} onChange={(event) => setAudience(event.target.value)} maxLength={240} placeholder="Ex. clientes cherchant un parfum frais" className={field} /></label>
+        <label className="block text-xs font-semibold text-navy">Zone<input value={campaignCity} onChange={(event) => setCampaignCity(event.target.value)} maxLength={80} placeholder="Sénégal, Dakar, Thiès…" className={field} /></label>
+        <label className="block text-xs font-semibold text-navy">Produit / catégorie<input value={campaignProduct} onChange={(event) => setCampaignProduct(event.target.value)} maxLength={120} placeholder="Parfum, soin, référence catalogue" className={field} /></label>
+        <label className="block text-xs font-semibold text-navy">Offre ou appel à l’action<input value={offer} onChange={(event) => setOffer(event.target.value)} maxLength={240} placeholder="Ex. découvrir le catalogue" className={field} /></label>
+        <label className="block text-xs font-semibold text-navy">Support à créer<select value={supportType} onChange={(event) => setSupportType(event.target.value as CommercialDraftType)} className={field}><option value="social_post">Publication sociale</option><option value="prospectus">Prospectus / flyer</option><option value="correspondence">Correspondance commerciale</option><option value="reseller_pitch">Argumentaire revendeur</option><option value="strategy_brief">Stratégie commerciale</option></select></label>
+        <label className="block text-xs font-semibold text-navy">Canal<select value={channel} onChange={(event) => setChannel(event.target.value)} className={field}>{["Facebook", "Instagram", "TikTok", "WhatsApp"].map((item) => <option key={item}>{item}</option>)}</select></label>
+        <label className="block text-xs font-semibold text-navy">Ton<select value={tone} onChange={(event) => setTone(event.target.value)} className={field}>{["Chaleureux et professionnel", "Élégant", "Direct et concis", "Convaincant", "Familier sénégalais, avec mesure"].map((item) => <option key={item}>{item}</option>)}</select></label>
+        <label className="block text-xs font-semibold text-navy">Style visuel<input value={visualStyle} onChange={(event) => setVisualStyle(event.target.value)} maxLength={200} placeholder="Élégant, naturel, couleurs chaudes…" className={field} /></label>
+      </div>
+      {campaignInsight && <div className="mt-3 rounded-xl border border-line bg-white p-3"><p className="text-xs font-semibold text-emerald-800">Analyse et recommandations IA</p><p className="mt-2 whitespace-pre-wrap text-xs leading-5 text-navy/75">{campaignInsight}</p></div>}
+    </div>
     <div className="mt-5 grid gap-5 xl:grid-cols-2">
       <div className="space-y-3.5">
         <label className="block text-sm font-medium text-navy">Nom de campagne<input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={120} className={field} /></label>
         <label className="block text-sm font-medium text-navy">Texte de publication<textarea value={text} onChange={(event) => setText(event.target.value)} maxLength={5000} rows={9} placeholder="Le texte généré par la préparation complète apparaîtra ici. Vous pourrez le modifier." className={field} /></label>
         <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs text-navy/55">{aiUsed ? "Texte proposé par l’IA · à relire" : text ? "Texte de campagne · modifiable" : "Aucun texte ajouté"}</span><button type="button" onClick={generateText} disabled={pending} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-emerald-800 px-3 text-xs font-semibold text-emerald-900 disabled:opacity-60"><Sparkles size={14} />Rédiger / renouveler le texte</button></div>
-        <label className="block text-sm font-medium text-navy">Réseau de diffusion<select value={channel} onChange={(event) => setChannel(event.target.value)} className={field}>{["Facebook", "Instagram", "TikTok", "WhatsApp"].map((item) => <option key={item}>{item}</option>)}</select></label>
         <div className="rounded-xl border border-line bg-cream/40 p-3">
           <p className="text-xs font-semibold text-navy">Brief du média</p>
           <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={1200} rows={4} placeholder="Décrivez le support visuel à créer…" className={field} />
+          <button type="button" onClick={improveVisualBrief} disabled={pending} className="mt-2 inline-flex min-h-9 items-center gap-2 rounded-lg border border-emerald-800 bg-white px-3 text-xs font-semibold text-emerald-900 disabled:opacity-60"><Sparkles size={14} />Demander à l’IA d’améliorer le brief</button>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             <label className="text-xs font-medium text-navy">Type<select value={kind} onChange={(event) => { const next = event.target.value as "image" | "video"; setKind(next); if (next === "video" && aspectRatio === "1:1") setAspectRatio("9:16"); }} className={field}><option value="image">Image</option><option value="video">Vidéo</option></select></label>
             <label className="text-xs font-medium text-navy">Format<select value={aspectRatio} onChange={(event) => setAspectRatio(event.target.value as typeof aspectRatio)} className={field}><option value="9:16">Vertical · stories / TikTok</option>{kind === "image" && <option value="1:1">Carré · Instagram</option>}<option value="16:9">Paysage · Facebook</option></select></label>
@@ -123,5 +171,6 @@ export function CommercialCampaignEditor({ initialDraft, initialPrompt, objectiv
         <p className="text-xs leading-5 text-navy/55">Le texte et le support restent réunis dans cet éditeur. Pour Instagram, TikTok, Facebook ou WhatsApp, téléchargez le média puis joignez-le dans l’application de diffusion ; JAMAAL ne l’envoie pas automatiquement aux réseaux.</p>
       </div>
     </div>
-  </section>;
+  </section>
+  </div>;
 }

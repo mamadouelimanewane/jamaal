@@ -253,21 +253,51 @@ export type CommercialCampaignWorkflow = {
 };
 
 /** Prépare en une action l'analyse, le texte social et le brief visuel d'une mission commerciale. */
-export async function prepareCommercialCampaign(input: { mode: CommercialAgentMode; objective: string; city: string; category: string }): Promise<CommercialCampaignWorkflow> {
+export async function prepareCommercialCampaign(input: { mode: CommercialAgentMode; objective: string; city: string; category: string; audience?: string; offer?: string; channel?: string; tone?: string; draftType?: CommercialDraftType; visualStyle?: string }): Promise<CommercialCampaignWorkflow> {
   await requireAdmin("marketing", "read");
   const objective = cleanText(input.objective, 600);
   const city = cleanText(input.city, 80);
   const category = cleanText(input.category, 80);
-  const analysis = await runCommercialAgent({ mode: input.mode, objective, city, category });
+  const audience = cleanText(input.audience, 240);
+  const offer = cleanText(input.offer, 240);
+  const channel = cleanText(input.channel, 80) || "Facebook, Instagram, TikTok et WhatsApp";
+  const tone = cleanText(input.tone, 80) || "Chaleureux et professionnel";
+  const visualStyle = cleanText(input.visualStyle, 200) || "composition élégante, lumière naturelle, identité chaleureuse et raffinée";
+  const type: CommercialDraftType = ["prospectus", "correspondence", "social_post", "reseller_pitch", "strategy_brief"].includes(input.draftType ?? "social_post") ? input.draftType ?? "social_post" : "social_post";
+  const mission = [objective, audience && `Audience visée : ${audience}`, offer && `Offre : ${offer}`].filter(Boolean).join("\n");
+  const analysis = await runCommercialAgent({ mode: input.mode, objective: mission, city, category });
   const draft = await draftCommercialMaterial({
-    type: "social_post",
-    objective: [objective, city && `Zone : ${city}`, category && `Catégorie : ${category}`, `Synthèse du marché : ${analysis.summary}`, `Pistes : ${analysis.recommendations.join(" ; ")}`].filter(Boolean).join("\n"),
+    type,
+    objective: [mission, city && `Zone : ${city}`, category && `Catégorie : ${category}`, `Synthèse du marché : ${analysis.summary}`, `Pistes : ${analysis.recommendations.join(" ; ")}`].filter(Boolean).join("\n"),
     product: category,
-    channel: "Facebook, Instagram, TikTok et WhatsApp",
-    tone: "Chaleureux et professionnel",
+    channel,
+    tone,
   });
-  const visualPrompt = `Visuel vertical pour JAMAAL, campagne au Sénégal${city ? ` à ${city}` : ""}. ${category ? `Mettre en scène ${category} ` : "Mettre en scène un parfum ou un soin générique "}dans une composition élégante, lumière naturelle, identité chaleureuse et raffinée. Intention : ${objective || analysis.summary}. Sans texte lisible, sans logo inventé ni emballage de marque reproduit.`.slice(0, 1100);
+  const visualPrompt = `Support ${channel} pour JAMAAL${city ? ` au Sénégal, ${city}` : " au Sénégal"}. ${category ? `Mettre en scène ${category} ` : "Mettre en scène un parfum ou un soin générique "}dans une ${visualStyle}. Audience : ${audience || "clients et amateurs de parfums"}. ${offer ? `Mise en avant : ${offer}.` : "Mettre le produit et son bénéfice éditorial au premier plan."} Intention : ${objective || analysis.summary}. Sans texte lisible, sans logo inventé ni emballage de marque reproduit.`.slice(0, 1100);
   return { analysis, draft, visualPrompt };
+}
+
+export async function refineCommercialVisualBrief(input: { objective: string; audience: string; city: string; product: string; offer: string; channel: string; style: string; currentPrompt: string }): Promise<{ prompt: string; aiUsed: boolean }> {
+  await requireAdmin("marketing", "read");
+  const criteria = {
+    objectif: cleanText(input.objective, 500), audience: cleanText(input.audience, 240), zone: cleanText(input.city, 80),
+    produit: cleanText(input.product, 120), offre: cleanText(input.offer, 240), canal: cleanText(input.channel, 80),
+    style: cleanText(input.style, 200), briefActuel: cleanText(input.currentPrompt, 900),
+  };
+  const fallbackPrompt = `Créer un support ${criteria.canal || "social"} pour JAMAAL au Sénégal${criteria.zone ? `, ${criteria.zone}` : ""}. ${criteria.produit ? `Mettre en scène ${criteria.produit}.` : "Mettre en scène un parfum ou soin générique."} Audience : ${criteria.audience || "clients et amateurs de parfums"}. ${criteria.offre ? `Offre : ${criteria.offre}.` : "Présenter le produit clairement."} Style : ${criteria.style || "élégant et chaleureux"}. Intention : ${criteria.objectif || "faire découvrir la sélection JAMAAL"}. Sans texte lisible ni emballage de marque reproduit.`.slice(0, 1100);
+  if (!geminiConfigured()) return { prompt: fallbackPrompt, aiUsed: false };
+  try {
+    const response = await generateContent({
+      system: "Tu es directeur artistique pour JAMAAL au Sénégal. Améliore le brief visuel pour créer une image ou vidéo commerciale claire, adaptée au canal indiqué. Utilise seulement les critères fournis, n'invente pas de caractéristiques produit, n'ajoute aucun texte lisible, logo ou emballage de marque. Réponds en JSON strict {prompt:string}.",
+      contents: [{ role: "user", parts: [{ text: JSON.stringify(criteria) }] }],
+      temperature: 0.35, maxOutputTokens: 400, timeoutMs: 18000, thinking: "minimal", json: true,
+    });
+    const parsed = JSON.parse(response.parts.map((part) => "text" in part ? part.text : "").join("")) as { prompt?: unknown };
+    if (typeof parsed.prompt === "string" && parsed.prompt.trim()) return { prompt: cleanText(parsed.prompt, 1100), aiUsed: true };
+  } catch (error) {
+    console.warn("[agent-commercial] Aide visuelle IA indisponible, brief de secours utilisé", error instanceof Error ? error.message : "erreur inconnue");
+  }
+  return { prompt: fallbackPrompt, aiUsed: false };
 }
 
 export type CommercialCampaignListItem = { id: string; title: string; status: string; createdAt: string; sentAt: string | null; total: number; sent: number; failed: number };
