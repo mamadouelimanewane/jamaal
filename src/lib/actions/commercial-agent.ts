@@ -194,3 +194,46 @@ export async function listInternalCommercialContacts(input: { kind: "clients" | 
     ...resellers.map((row) => ({ kind: "revendeur" as const, name: row.name, phone: row.whatsapp, city: row.city, detail: row.rank ? `Revendeur actif · ${row.rank}` : "Revendeur actif", updatedAt: row.createdAt.toISOString() })),
   ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
+
+export type CommercialDraftType = "prospectus" | "correspondence" | "social_post" | "reseller_pitch" | "strategy_brief";
+export async function draftCommercialMaterial(input: { type: CommercialDraftType; objective: string; product: string; channel: string; tone: string }): Promise<{ title: string; content: string; aiUsed: boolean }> {
+  await requireAdmin("marketing", "read");
+  const allowedTypes: CommercialDraftType[] = ["prospectus", "correspondence", "social_post", "reseller_pitch", "strategy_brief"];
+  const type = allowedTypes.includes(input.type) ? input.type : "correspondence";
+  const objective = cleanText(input.objective, 700);
+  const productQuery = cleanText(input.product, 120);
+  const channel = cleanText(input.channel, 80) || "à choisir";
+  const tone = cleanText(input.tone, 80) || "chaleureux et professionnel";
+  const productFilter = productQuery ? { OR: [
+    { name: { contains: productQuery, mode: "insensitive" as const } },
+    { category: { contains: productQuery, mode: "insensitive" as const } },
+    { family: { contains: productQuery, mode: "insensitive" as const } },
+  ] } : {};
+  const products = await prisma.product.findMany({ where: { stock: { gt: 0 }, ...productFilter }, select: { name: true, category: true, family: true, publicPrice: true, regularPrice: true, stock: true, shortDescription: true, topNotes: true, heartNotes: true, baseNotes: true }, orderBy: { stock: "desc" }, take: 8 });
+  const names: Record<CommercialDraftType, string> = { prospectus: "Prospectus / flyer", correspondence: "Correspondance commerciale", social_post: "Publication réseaux sociaux", reseller_pitch: "Argumentaire revendeur", strategy_brief: "Stratégie commerciale" };
+  const productLines = products.map((p) => `- ${p.name} | ${p.category}${p.family ? ` | famille ${p.family}` : ""} | prix ${p.publicPrice ?? p.regularPrice ?? "non renseigné"} FCFA | stock ${p.stock} | ${p.shortDescription} | notes ${( [...p.topNotes, ...p.heartNotes, ...p.baseNotes]).slice(0, 8).join(", ")}`).join("\n");
+  const fallbackText = type === "strategy_brief"
+    ? `OBJECTIF\n${objective || "Développer les ventes JAMAAL dans la zone ciblée."}\n\nCIBLE\nClients et prospects intéressés par les parfums et soins, à préciser selon la zone et les retours observés.\n\nPROPOSITION\nMettre en avant ${productQuery || "une sélection de produits disponibles"} avec des informations vérifiées et un accès direct à la boutique.\n\nPLAN D’ACTION\n1. Choisir une offre et valider prix, stock et conditions.\n2. Préparer un prospectus et une publication adaptés à ${channel}.\n3. Mobiliser les revendeurs concernés avec un argumentaire court.\n4. Mesurer visites, demandes, ajouts au panier et commandes pendant 7 jours.\n5. Ajuster le message selon les résultats.\n\nINDICATEURS\nVisites attribuées, demandes reçues, commandes, chiffre d’affaires et coût par commande si publicité payante.`
+    : type === "prospectus"
+      ? `JAMAAL — LE PARFUM QUI VOUS RESSEMBLE\n\nDécouvrez notre sélection de parfums et de soins.\n${productQuery ? `À découvrir : ${productQuery}.` : "Des idées parfum et beauté à découvrir dans notre catalogue."}\n\nConseil personnalisé et commande en ligne.\nConsultez le catalogue JAMAAL pour les prix et disponibilités à jour.\n\nScannez le QR code / ouvrez le lien de la boutique : [lien boutique]`
+      : type === "social_post"
+        ? `✨ Une nouvelle idée parfum vous attend chez JAMAAL.\n${productQuery ? `Découvrez ${productQuery} et demandez conseil à notre équipe.` : "Découvrez notre sélection et trouvez votre prochain parfum coup de cœur."}\n\nCatalogue et commande : [lien boutique]\n#JAMAAL #Parfum #Beauté`
+        : type === "reseller_pitch"
+          ? `Bonjour,\n\nJAMAAL développe son réseau de revendeurs au Sénégal. Vous pouvez présenter des parfums et soins à votre clientèle, avec un accompagnement et des outils de vente adaptés.\n\nSouhaitez-vous recevoir les conditions de partenariat et découvrir le catalogue ?\n\nÉquipe JAMAAL`
+          : `Bonjour,\n\nJe vous écris au nom de JAMAAL au sujet de ${productQuery || "notre sélection de parfums et de soins"}. Nous pouvons vous présenter les produits disponibles et vous conseiller selon votre demande.\n\nSouhaitez-vous recevoir le catalogue ou échanger avec notre équipe ?\n\nBien cordialement,\nÉquipe JAMAAL`;
+  if (!geminiConfigured()) return { title: names[type], content: fallbackText, aiUsed: false };
+  try {
+    const response = await generateContent({
+      system: "Tu es le rédacteur commercial de JAMAAL au Sénégal. Produis un texte clair, naturel, convaincant et prêt à relire. Respecte le format choisi et le canal indiqué. N'invente aucun prix, stock, promotion, résultat, garantie ou fait produit. Si les produits transmis sont vides, n'invente pas de références : utilise un emplacement neutre ou un appel vers le catalogue. Ne promets jamais une caractéristique absente des données. N'utilise pas de stéréotypes démographiques. N'écris aucun nom, numéro ou e-mail de client. Pour une stratégie, donne objectif, cible, proposition, étapes concrètes et KPI. Retourne uniquement un JSON strict {\"content\":\"...\"}.",
+      contents: [{ role: "user", parts: [{ text: JSON.stringify({ format: names[type], objectif: objective, produitRecherché: productQuery || null, canal: channel, ton: tone, produitsVérifiés: productLines || "Aucun produit correspondant en stock" }) }] }],
+      temperature: 0.55, maxOutputTokens: 1200, timeoutMs: 18000, thinking: "minimal", json: true,
+    });
+    const rawText = response.parts.map((part) => "text" in part ? part.text : "").join("");
+    const parsed = JSON.parse(rawText) as { content?: unknown };
+    const content = typeof parsed.content === "string" && parsed.content.trim() ? parsed.content.trim().slice(0, 5000) : fallbackText;
+    return { title: names[type], content, aiUsed: true };
+  } catch (error) {
+    console.warn("[agent-commercial] Rédaction IA indisponible, modèle de secours utilisé", error instanceof Error ? error.message : "erreur inconnue");
+    return { title: names[type], content: fallbackText, aiUsed: false };
+  }
+}
