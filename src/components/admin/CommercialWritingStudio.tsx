@@ -49,7 +49,7 @@ export function CommercialWritingStudio({ canViewClients, workflowDraft, initial
       window.setTimeout(() => setCopied(false), 1800);
     } catch { setError("Copiez le texte du brouillon avant d’ouvrir le réseau."); }
     const url = network === "Facebook"
-      ? `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent("https://www.jamaal.sn")}&quote=${encodeURIComponent(draft.content)}`
+      ? "https://www.facebook.com/"
       : network === "TikTok" ? "https://www.tiktok.com/upload" : "https://www.instagram.com/";
     window.open(url, "_blank", "noopener,noreferrer");
   }

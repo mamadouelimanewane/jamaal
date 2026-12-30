@@ -121,17 +121,55 @@ export function CommercialCampaignEditor({ initialDraft, initialPrompt, objectiv
 
   async function copyText() {
     if (!text.trim()) return;
-    try { await navigator.clipboard.writeText(text); setCopied(true); setNotice("Texte copié. Le support sélectionné reste dans l’éditeur."); window.setTimeout(() => setCopied(false), 1800); }
-    catch { setError("La copie automatique a échoué ; sélectionnez le texte pour le copier."); }
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+      else throw new Error("Clipboard API indisponible");
+      setCopied(true); setNotice("Texte copié. Le support sélectionné reste dans l’éditeur."); window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.setAttribute("readonly", "");
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      const copied = document.execCommand("copy");
+      document.body.removeChild(textarea);
+      if (copied) { setCopied(true); setNotice("Texte copié. Le support sélectionné reste dans l’éditeur."); window.setTimeout(() => setCopied(false), 1800); }
+      else setError("La copie a été refusée par le navigateur. Sélectionnez le texte dans l’éditeur et copiez-le manuellement.");
+    }
   }
 
-  function openChannel() {
+  async function openChannel() {
     if (!text.trim()) { setError("Ajoutez le texte de campagne avant d’ouvrir un réseau."); return; }
+    const popup = window.open("about:blank", "_blank");
+    if (popup) popup.opener = null;
+    const copyPromise = copyText();
+    if (asset && typeof navigator.share === "function" && typeof navigator.canShare === "function") {
+      try {
+        const response = await fetch(asset.url);
+        if (response.ok) {
+          const blob = await response.blob();
+          const extension = asset.kind === "video" ? "mp4" : blob.type.includes("png") ? "png" : blob.type.includes("webp") ? "webp" : "jpg";
+          const file = new File([blob], `${title || "jamaal-campagne"}.${extension}`, { type: blob.type || (asset.kind === "image" ? "image/jpeg" : "video/mp4") });
+          const data: ShareData = { title, text, files: [file] };
+          if (navigator.canShare(data)) {
+            await navigator.share(data);
+            popup?.close();
+            setNotice("Le texte et le média ont été transmis au menu de partage. Choisissez Facebook pour continuer.");
+            return;
+          }
+        }
+      } catch (cause) {
+        if (cause instanceof Error && cause.name === "AbortError") { popup?.close(); return; }
+      }
+    }
     const url = channel === "Facebook"
-      ? `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent("https://www.jamaal.sn")}&quote=${encodeURIComponent(text)}`
+      ? "https://www.facebook.com/"
       : channel === "TikTok" ? "https://www.tiktok.com/upload" : channel === "Instagram" ? "https://www.instagram.com/" : "https://wa.me/?text=" + encodeURIComponent(text);
-    window.open(url, "_blank", "noopener,noreferrer");
-    void copyText();
+    if (popup) popup.location.href = url;
+    await copyPromise;
+    if (asset) setNotice(`Texte copié. Dans Facebook, choisissez Photo/vidéo et joignez « ${asset.title} ». Aucun lien boutique n’est ajouté automatiquement.`);
   }
 
   return <div className={fullscreen ? "fixed inset-0 z-[120] overflow-y-auto bg-[#f3ebe1] p-2 sm:p-5" : ""}>
@@ -179,7 +217,7 @@ export function CommercialCampaignEditor({ initialDraft, initialPrompt, objectiv
         <div className="overflow-hidden rounded-xl border border-line bg-white">{asset ? <>{asset.kind === "image" ? <Image src={asset.url} alt={asset.title} width={1200} height={1200} unoptimized className="max-h-[440px] w-full object-contain" /> : <video src={asset.url} controls playsInline className="max-h-[440px] w-full bg-black" />}<div className="flex flex-wrap items-center justify-between gap-2 border-t border-line p-3"><span className="min-w-0 truncate text-xs font-medium text-navy">{asset.title}</span><a href={asset.url} download target="_blank" rel="noreferrer" className="inline-flex min-h-9 shrink-0 items-center gap-2 rounded-lg border border-emerald-800 px-3 text-xs font-semibold text-emerald-900"><Download size={14} />Ouvrir / télécharger</a></div></> : <div className="flex min-h-48 flex-col items-center justify-center p-4 text-center"><span className="rounded-full bg-cream p-3 text-emerald-800">{kind === "image" ? <ImagePlus size={22} /> : <Video size={22} />}</span><p className="mt-3 text-sm font-semibold text-navy">Aucun support associé</p><p className="mt-1 max-w-sm text-xs leading-5 text-navy/60">Générez, téléversez ou choisissez un média du kit. Il apparaîtra ici dans le même brouillon que le texte.</p></div>}</div>
         {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}{notice && <p role="status" className="text-xs text-emerald-800">{notice}</p>}
         <div className="flex flex-wrap gap-2 border-t border-line pt-3"><button type="button" onClick={copyText} disabled={!text.trim()} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-line bg-white px-3 text-xs font-semibold text-navy disabled:opacity-50">{copied ? <Check size={14} /> : <ClipboardCopy size={14} />}{copied ? "Texte copié" : "Copier le texte"}</button><button type="button" onClick={openChannel} disabled={!text.trim()} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white disabled:opacity-50"><ExternalLink size={14} />Ouvrir {channel}</button><a href={`/admin/whatsapp/campagnes?${new URLSearchParams({ target: "CLIENTS", title, body: text }).toString()}`} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-[#16834b] bg-white px-3 text-xs font-semibold text-[#16834b]">Préparer l’envoi WhatsApp</a>{asset && <button type="button" onClick={() => setAsset(null)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-line bg-white px-3 text-xs font-semibold text-navy"><Trash2 size={14} />Retirer le média</button>}</div>
-        <p className="text-xs leading-5 text-navy/55">Le texte et le support restent réunis dans cet éditeur. Pour Instagram, TikTok, Facebook ou WhatsApp, téléchargez le média puis joignez-le dans l’application de diffusion ; JAMAAL ne l’envoie pas automatiquement aux réseaux.</p>
+        <p className="text-xs leading-5 text-navy/55">{channel === "Facebook" ? "Facebook s’ouvre sans carte ni lien vers le site JAMAAL. Collez le texte copié, puis choisissez Photo/vidéo pour joindre le support affiché ci-dessus." : `Pour ${channel}, collez le texte et joignez le média téléchargé depuis cet éditeur. JAMAAL ne publie pas directement sur le réseau.`}</p>
       </div>
     </div>
   </section>
