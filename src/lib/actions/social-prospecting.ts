@@ -2,6 +2,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/actions/auth-guard";
+import { generateContent, geminiConfigured } from "@/lib/ai/gemini";
 
 export type SocialPlatform = "instagram" | "tiktok" | "facebook" | "community";
 export type SocialProspect = {
@@ -113,4 +114,72 @@ export async function updateSocialProspectStatus(id: string, status: SocialProsp
   const updated = { ...candidate, status, updatedAt: new Date().toISOString() };
   await prisma.setting.update({ where: { key }, data: { value: JSON.stringify(updated) } });
   return updated;
+}
+
+export type SocialStrategyChannel = "all" | SocialPlatform | "whatsapp" | "snapchat";
+export type SocialStrategy = { summary: string; audience: string; offer: string; contentIdeas: string[]; actions: string[]; kpis: string[]; budgetGuidance: string; source: string; aiUsed: boolean };
+
+export async function proposeSocialStrategy(raw: { channel: SocialStrategyChannel; objective: string; city: string; budget: number }): Promise<SocialStrategy> {
+  await requireAdmin("marketing", "read");
+  const channels: SocialStrategyChannel[] = ["all", "instagram", "tiktok", "facebook", "whatsapp", "snapchat", "community"];
+  const channel = channels.includes(raw.channel) ? raw.channel : "all";
+  const objective = safeText(raw.objective, 500);
+  const city = safeText(raw.city, 80);
+  const budget = safeCount(raw.budget, 50_000_000);
+  const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+  const candidateWhere = channel === "all" ? { key: { startsWith: prefix } } : { key: { startsWith: prefix }, value: { contains: `"platform":"${channel}"` } };
+  const [visits, topProducts, activeResellers, newApplications, candidateRows] = await Promise.all([
+    prisma.shopEvent.groupBy({ by: ["source"], where: { kind: "visite", source: { in: ["facebook", "instagram", "tiktok", "whatsapp", "snapchat"] }, createdAt: { gte: since } }, _count: { _all: true } }),
+    prisma.orderItem.groupBy({ by: ["productName"], where: { order: { createdAt: { gte: since }, status: { not: "ANNULEE" } } }, _sum: { quantity: true }, orderBy: { _sum: { quantity: "desc" } }, take: 6 }),
+    prisma.consultant.count({ where: { active: true, archivedAt: null } }),
+    prisma.consultantApplication.count({ where: { createdAt: { gte: since } } }),
+    prisma.setting.findMany({ where: candidateWhere, select: { key: true } }),
+  ]);
+  const selectedVisits = channel === "all" ? visits : visits.filter((row) => row.source === channel);
+  const metrics = {
+    reseau: channel,
+    zone: city || "Sénégal",
+    objectif: objective || "Développer les ventes JAMAAL et les demandes de partenariat",
+    budgetFCFA: budget || null,
+    visitesBoutiques90j: selectedVisits.map((row) => ({ reseau: row.source, visites: row._count._all })),
+    produitsLesPlusCommandes90j: topProducts.map((row) => ({ produit: row.productName, unites: row._sum.quantity ?? 0 })),
+    revendeursActifs: activeResellers,
+    candidaturesRevendeur90j: newApplications,
+    profilsInfluenceursDejaSuivis: candidateRows.length,
+  };
+  const fallback: SocialStrategy = {
+    summary: `Plan de travail ${channel === "all" ? "multicanal" : `pour ${channel}`} en ${city || "au Sénégal"}, à ajuster avec les résultats des premières publications.`,
+    audience: "Clients et prospects intéressés par les parfums, les soins et les conseils beauté dans la zone choisie. Ajuster le message d’après les achats observés et les réponses réelles, sans inférer de caractéristiques personnelles.",
+    offer: objective || "Mettre en avant une sélection claire de produits disponibles avec les prix et le lien direct vers la boutique JAMAAL.",
+    contentIdeas: ["Vidéo courte : une recommandation parfum selon une occasion ou une famille olfactive.", "Carrousel : trois produits, leurs notes principales, prix et disponibilité.", "Témoignage ou démonstration par un revendeur, avec accord préalable."],
+    actions: ["Choisir un produit réellement en stock et une offre vérifiée.", "Préparer une création par format adapté au réseau sélectionné et une page d’arrivée traçable.", "Publier, répondre aux commentaires, puis comparer visites et commandes après 7 jours.", "Si le résultat est concluant, proposer aux revendeurs actifs de relayer le contenu."],
+    kpis: ["Visites boutique attribuées au réseau", "Ajouts au panier et commandes", "Chiffre d’affaires et panier moyen", "Coût par visite ou commande si campagne payante"],
+    budgetGuidance: budget ? `Budget indiqué : ${budget.toLocaleString("fr-FR")} FCFA. Commencer par un test limité, mesurer le coût par commande, puis réallouer selon les résultats.` : "Aucun budget renseigné. Commencer par du contenu organique ; fixer un plafond de test avant toute publicité payante.",
+    source: "Indicateurs agrégés JAMAAL — 90 derniers jours", aiUsed: false,
+  };
+  if (!geminiConfigured()) return fallback;
+  try {
+    const response = await generateContent({
+      system: "Tu es le conseiller commercial et marketing de JAMAAL au Sénégal. À partir des seuls indicateurs agrégés fournis, propose une stratégie testable et réaliste. N'invente aucun chiffre, résultat, fonctionnalité de réseau, accès API ou disponibilité produit. Ne déduis aucune caractéristique personnelle ou sensible. Précise les hypothèses, recommande une validation humaine et n'envoie rien. Réponds en JSON strict : summary, audience, offer, contentIdeas (3 strings), actions (3 à 6 strings), kpis (3 à 5 strings), budgetGuidance. Les conseils doivent couvrir le parcours commercial de la découverte à la commande, et s'adapter au réseau demandé.",
+      contents: [{ role: "user", parts: [{ text: JSON.stringify(metrics) }] }],
+      temperature: 0.3, maxOutputTokens: 1200, timeoutMs: 18000, thinking: "minimal", json: true,
+    });
+    const text = response.parts.map((part) => "text" in part ? part.text : "").join("");
+    const parsed = JSON.parse(text) as Partial<SocialStrategy>;
+    const strings = (value: unknown, max: number, length = 320) => Array.isArray(value) ? value.filter((v): v is string => typeof v === "string").slice(0, max).map((v) => v.slice(0, length)) : [];
+    return {
+      ...fallback,
+      summary: typeof parsed.summary === "string" ? parsed.summary.slice(0, 1200) : fallback.summary,
+      audience: typeof parsed.audience === "string" ? parsed.audience.slice(0, 500) : fallback.audience,
+      offer: typeof parsed.offer === "string" ? parsed.offer.slice(0, 500) : fallback.offer,
+      contentIdeas: strings(parsed.contentIdeas, 5),
+      actions: strings(parsed.actions, 6),
+      kpis: strings(parsed.kpis, 5),
+      budgetGuidance: typeof parsed.budgetGuidance === "string" ? parsed.budgetGuidance.slice(0, 500) : fallback.budgetGuidance,
+      source: `${fallback.source} + synthèse IA`, aiUsed: true,
+    };
+  } catch (error) {
+    console.warn("[veille-sociale] Conseils IA indisponibles, stratégie de secours utilisée", error instanceof Error ? error.message : "erreur inconnue");
+    return fallback;
+  }
 }
