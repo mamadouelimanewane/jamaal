@@ -138,3 +138,59 @@ export async function saveCommercialProfile(input: Omit<CommercialProfile, "id" 
   await prisma.setting.create({ data: { key: `${profileKey}${id}`, value: JSON.stringify(profile) } });
   return profile;
 }
+
+export type InternalCommercialContact = {
+  kind: "client" | "revendeur" | "candidature";
+  name: string;
+  phone: string;
+  city: string;
+  detail: string;
+  updatedAt: string;
+};
+
+/** Données nominatives remises seulement à un admin ayant le module CRM correspondant. */
+export async function listInternalCommercialContacts(input: { kind: "clients" | "network"; city?: string; category?: string; days?: number }): Promise<InternalCommercialContact[]> {
+  await requireAdmin(input.kind === "clients" ? "clients" : "revendeurs", "read");
+  const city = cleanText(input.city, 80);
+  const category = cleanText(input.category, 80);
+  const days = typeof input.days === "number" && Number.isFinite(input.days) ? Math.max(1, Math.min(365, Math.floor(input.days))) : 180;
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  if (input.kind === "clients") {
+    const customers = await prisma.customer.findMany({
+      where: { whatsappOptOut: false, ...(city ? { address: { contains: city, mode: "insensitive" } } : {}), orders: { some: { status: { not: "ANNULEE" }, createdAt: { gte: since } } } },
+      select: {
+        name: true,
+        phone: true,
+        address: true,
+        orders: {
+          where: { status: { not: "ANNULEE" }, createdAt: { gte: since } },
+          orderBy: { createdAt: "desc" },
+          take: 12,
+          select: {
+            createdAt: true,
+            items: { select: { productName: true, quantity: true, product: { select: { category: true, family: true } } } },
+          },
+        },
+      },
+      orderBy: { updatedAt: "desc" }, take: 1500,
+    });
+    return customers.flatMap((customer) => {
+      const items = customer.orders.flatMap((order) => order.items);
+      const matching = category ? items.filter((item) => `${item.productName} ${item.product?.category ?? ""} ${item.product?.family ?? ""}`.toLocaleLowerCase("fr").includes(category.toLocaleLowerCase("fr"))) : items;
+      if (category && matching.length === 0) return [];
+      const products = [...new Set(matching.map((item) => item.productName))].slice(0, 3);
+      const lastOrder = customer.orders[0]?.createdAt;
+      return [{ kind: "client" as const, name: customer.name, phone: customer.phone, city: customer.address ?? "", detail: `${customer.orders.length} commande(s) récente(s)${products.length ? ` · achats : ${products.join(", ")}` : ""}${category ? ` · correspond à « ${category} »` : ""}`, updatedAt: (lastOrder ?? new Date()).toISOString() }];
+    });
+  }
+
+  const cityFilter = city ? { city: { contains: city, mode: "insensitive" as const } } : {};
+  const [resellers, applications] = await Promise.all([
+    prisma.consultant.findMany({ where: { active: true, archivedAt: null, ...cityFilter }, select: { name: true, whatsapp: true, city: true, rank: true, createdAt: true }, orderBy: { createdAt: "desc" }, take: 1000 }),
+    prisma.consultantApplication.findMany({ where: { status: "NOUVELLE", ...cityFilter }, select: { name: true, phone: true, city: true, createdAt: true }, orderBy: { createdAt: "desc" }, take: 1000 }),
+  ]);
+  return [
+    ...applications.map((row) => ({ kind: "candidature" as const, name: row.name, phone: row.phone, city: row.city, detail: "Candidature revendeur à examiner", updatedAt: row.createdAt.toISOString() })),
+    ...resellers.map((row) => ({ kind: "revendeur" as const, name: row.name, phone: row.whatsapp, city: row.city, detail: row.rank ? `Revendeur actif · ${row.rank}` : "Revendeur actif", updatedAt: row.createdAt.toISOString() })),
+  ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}

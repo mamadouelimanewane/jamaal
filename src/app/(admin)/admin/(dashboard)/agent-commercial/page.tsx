@@ -11,5 +11,5 @@ export default async function CommercialAgentPage() {
   const session = await requireAdmin("marketing", "read");
   const profiles = await listCommercialProfiles();
   const access = await getAccess(session.user.id);
-  return <CommercialAgentWorkspace initialProfiles={profiles} canSaveProfiles={allows(access?.perms ?? null, "marketing", "write")} />;
+  return <CommercialAgentWorkspace initialProfiles={profiles} canSaveProfiles={allows(access?.perms ?? null, "marketing", "write")} canViewClients={allows(access?.perms ?? null, "clients", "read")} canViewNetwork={allows(access?.perms ?? null, "revendeurs", "read")} />;
 }
