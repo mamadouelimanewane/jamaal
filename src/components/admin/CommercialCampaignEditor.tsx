@@ -5,12 +5,13 @@ import Image from "next/image";
 import { Check, ClipboardCopy, Download, Expand, ExternalLink, FileUp, FolderOpen, ImagePlus, Minimize2, Sparkles, Trash2, Video } from "lucide-react";
 import { draftCommercialMaterial, listCommercialMediaAssets, prepareCommercialCampaign, refineCommercialVisualBrief, type CommercialDraftType, type CommercialMediaAsset } from "@/lib/actions/commercial-agent";
 import { generateCommercialVisual, registerCommercialUpload } from "@/lib/actions/commercial-media";
+import { prepareSellerCommercialCampaign } from "@/lib/actions/seller-commercial-agent";
 import { uploadMedia } from "@/lib/media-upload";
 
 type Draft = { title: string; content: string; aiUsed: boolean };
 const field = "mt-1.5 min-h-10 w-full rounded-xl border border-line bg-white px-3 py-2 text-sm text-navy outline-none focus:border-emerald-700";
 
-export function CommercialCampaignEditor({ initialDraft, initialPrompt, objective, city, product, geminiReady, canManageMedia }: { initialDraft: Draft | null; initialPrompt: string; objective: string; city: string; product: string; geminiReady: boolean; canManageMedia: boolean }) {
+export function CommercialCampaignEditor({ initialDraft, initialPrompt, objective, city, product, geminiReady, canManageMedia, sellerMode = false }: { initialDraft: Draft | null; initialPrompt: string; objective: string; city: string; product: string; geminiReady: boolean; canManageMedia: boolean; sellerMode?: boolean }) {
   const [title, setTitle] = useState(initialDraft?.title ?? "Campagne JAMAAL");
   const [text, setText] = useState(initialDraft?.content ?? "");
   const [aiUsed, setAiUsed] = useState(initialDraft?.aiUsed ?? false);
@@ -42,7 +43,10 @@ export function CommercialCampaignEditor({ initialDraft, initialPrompt, objectiv
     setError(""); setNotice(""); setCampaignInsight("");
     startTransition(async () => {
       try {
-        const prepared = await prepareCommercialCampaign({ mode: "market_study", objective: campaignObjective, city: campaignCity, category: campaignProduct, audience, offer, channel, tone, draftType: supportType, visualStyle });
+        const input = { objective: campaignObjective, city: campaignCity, category: campaignProduct, audience, offer, channel, tone, draftType: supportType, visualStyle };
+        const prepared = sellerMode
+          ? await prepareSellerCommercialCampaign(input)
+          : await prepareCommercialCampaign({ ...input, mode: "market_study" });
         setTitle(prepared.draft.title); setText(prepared.draft.content); setAiUsed(prepared.draft.aiUsed); setPrompt(prepared.visualPrompt);
         setCampaignInsight(`${prepared.analysis.summary}\n\nRecommandations :\n${prepared.analysis.recommendations.map((item, index) => `${index + 1}. ${item}`).join("\n")}`);
         if (canManageMedia && geminiReady) {
@@ -101,7 +105,7 @@ export function CommercialCampaignEditor({ initialDraft, initialPrompt, objectiv
     startTransition(async () => {
       try {
         const uploadKind = file.type.startsWith("video/") || /\.(mp4|mov|webm)$/i.test(file.name) ? "video" : "image";
-        const url = await uploadMedia(file, "kit", setUploadProgress);
+        const url = await uploadMedia(file, sellerMode ? "boutique" : "kit", setUploadProgress);
         const saved = await registerCommercialUpload({ url, filename: file.name, kind: uploadKind });
         const selected = { id: `uploaded-${Date.now()}`, title: saved.title, url: saved.url, kind: saved.kind, createdAt: new Date().toISOString() };
         setAsset(selected); setKind(uploadKind); setAssets((current) => current ? [selected, ...current] : current);
@@ -204,7 +208,7 @@ export function CommercialCampaignEditor({ initialDraft, initialPrompt, objectiv
 
   return <div className={fullscreen ? "fixed inset-0 z-[120] overflow-y-auto bg-[#f3ebe1] p-2 sm:p-5" : ""}>
     <section id="editeur-campagne" className={`scroll-mt-5 rounded-2xl border-2 border-emerald-200 bg-white p-5 shadow-sm sm:p-6 ${fullscreen ? "mx-auto min-h-full max-w-7xl" : ""}`}>
-    <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-start gap-3"><span className="rounded-xl bg-emerald-50 p-2.5 text-emerald-800"><Sparkles size={21} /></span><div><p className="text-xs font-semibold uppercase tracking-[.16em] text-emerald-800">Éditeur de campagne</p><h2 className="mt-1 font-serif-display text-xl font-semibold text-navy">Texte et média dans le même brouillon</h2><p className="mt-1 max-w-3xl text-sm leading-6 text-navy/65">L’IA peut analyser le marché, rédiger le support complet, améliorer chaque partie et créer le visuel.</p></div></div><div className="flex items-center gap-2">{asset && <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900"><Check size={14} />Support associé</span>}<button type="button" onClick={() => setFullscreen((value) => !value)} aria-label={fullscreen ? "Quitter le plein écran" : "Ouvrir en plein écran"} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-line px-3 text-xs font-semibold text-navy">{fullscreen ? <Minimize2 size={15} /> : <Expand size={15} />}{fullscreen ? "Réduire" : "Plein écran"}</button></div></div>
+      <div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-start gap-3"><span className="rounded-xl bg-emerald-50 p-2.5 text-emerald-800"><Sparkles size={21} /></span><div><p className="text-xs font-semibold uppercase tracking-[.16em] text-emerald-800">{sellerMode ? "Votre conseiller IA" : "Éditeur de campagne"}</p><h2 className="mt-1 font-serif-display text-xl font-semibold text-navy">Texte et média dans le même brouillon</h2><p className="mt-1 max-w-3xl text-sm leading-6 text-navy/65">{sellerMode ? "L’agent s’appuie sur vos ventes et le catalogue JAMAAL pour vous conseiller, puis prépare le texte et le support à publier." : "L’IA peut analyser le marché, rédiger le support complet, améliorer chaque partie et créer le visuel."}</p></div></div><div className="flex items-center gap-2">{asset && <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900"><Check size={14} />Support associé</span>}<button type="button" onClick={() => setFullscreen((value) => !value)} aria-label={fullscreen ? "Quitter le plein écran" : "Ouvrir en plein écran"} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-line px-3 text-xs font-semibold text-navy">{fullscreen ? <Minimize2 size={15} /> : <Expand size={15} />}{fullscreen ? "Réduire" : "Plein écran"}</button></div></div>
     <div className="mt-5 rounded-xl border border-emerald-100 bg-emerald-50/50 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-sm font-semibold text-navy">Brief de campagne</h3><p className="mt-1 text-xs leading-5 text-navy/60">Choisissez les critères : l’agent s’en sert pour l’analyse, le texte et le visuel.</p></div><button type="button" onClick={createCompleteSupport} disabled={pending} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-emerald-800 px-4 text-xs font-semibold text-white disabled:opacity-60"><Sparkles size={15} />{pending ? "L’agent prépare…" : "Créer tout le support avec l’IA"}</button></div>
       <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">

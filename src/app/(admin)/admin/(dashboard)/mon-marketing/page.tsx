@@ -34,6 +34,11 @@ export default async function MonMarketingPage({ searchParams }: { searchParams:
       <h1 className="font-serif-display text-2xl font-semibold text-navy">Mon marketing</h1>
       <p className="mt-1 text-sm text-navy/75">Tout pour faire connaître vos produits. Chaque lien ci-dessous attribue automatiquement les commandes à votre compte.</p>
 
+      <Link href="/admin/mon-agent-commercial" className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 p-4 transition hover:border-emerald-700 hover:bg-emerald-50/80 sm:p-5">
+        <span><span className="flex items-center gap-2 font-serif-display text-lg font-semibold text-navy"><span className="rounded-xl bg-emerald-700 p-2 text-white"><MessageSquareText size={18} /></span>Mon agent commercial IA</span><span className="mt-2 block text-sm text-navy/70">Analyse mes ventes, conseille mes produits et prépare une campagne complète.</span></span>
+        <span className="rounded-full bg-emerald-800 px-4 py-2 text-xs font-semibold text-white">Ouvrir mon agent →</span>
+      </Link>
+
       <div className="mt-6 grid gap-5 lg:grid-cols-[1fr_auto]">
         <div className="rounded-2xl border border-line bg-white p-5">
           <h2 className="font-serif-display text-lg font-semibold text-navy">Ma boutique personnelle</h2>

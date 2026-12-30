@@ -179,6 +179,7 @@ const consultantGroups: { title: string | null; links: { href: string; label: st
     title: "Promotion",
     links: [
       { href: "/admin/catalogue", label: "Produits", icon: Package },
+      { href: "/admin/mon-agent-commercial", label: "Mon agent commercial IA", icon: Sparkles },
       { href: "/admin/mon-marketing", label: "Mon marketing", icon: Share2, match: ["/admin/mon-kit-marketing", "/admin/outils"] },
       { href: "/admin/ma-boutique", label: "Ma boutique (lien de bio)", icon: Store },
       { href: "/admin/stats-boutique", label: "Statistiques de ma boutique", icon: BarChart3 },

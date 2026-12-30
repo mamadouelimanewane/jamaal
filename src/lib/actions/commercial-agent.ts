@@ -2,7 +2,14 @@
 
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/actions/auth-guard";
+import { getReseller } from "@/lib/reseller";
 import { generateContent, geminiConfigured } from "@/lib/ai/gemini";
+
+/** These two tools use only the public catalogue and the caller's typed creative brief. */
+async function requireCommercialBriefAccess() {
+  try { await requireAdmin("marketing", "read"); return; }
+  catch (adminError) { if (await getReseller()) return; throw adminError; }
+}
 
 export type CommercialAgentMode = "diagnostic" | "audience" | "market_study" | "products" | "resellers";
 export type CommercialAgentInput = { mode: CommercialAgentMode; objective: string; city?: string; category?: string };
@@ -205,7 +212,7 @@ export async function listInternalCommercialContacts(input: { kind: "clients" | 
 
 export type CommercialDraftType = "prospectus" | "correspondence" | "social_post" | "reseller_pitch" | "strategy_brief";
 export async function draftCommercialMaterial(input: { type: CommercialDraftType; objective: string; product: string; channel: string; tone: string }): Promise<{ title: string; content: string; aiUsed: boolean }> {
-  await requireAdmin("marketing", "read");
+  await requireCommercialBriefAccess();
   const allowedTypes: CommercialDraftType[] = ["prospectus", "correspondence", "social_post", "reseller_pitch", "strategy_brief"];
   const type = allowedTypes.includes(input.type) ? input.type : "correspondence";
   const objective = cleanText(input.objective, 700);
@@ -278,7 +285,7 @@ export async function prepareCommercialCampaign(input: { mode: CommercialAgentMo
 }
 
 export async function refineCommercialVisualBrief(input: { objective: string; audience: string; city: string; product: string; offer: string; channel: string; style: string; currentPrompt: string }): Promise<{ prompt: string; aiUsed: boolean }> {
-  await requireAdmin("marketing", "read");
+  await requireCommercialBriefAccess();
   const criteria = {
     objectif: cleanText(input.objective, 500), audience: cleanText(input.audience, 240), zone: cleanText(input.city, 80),
     produit: cleanText(input.product, 120), offre: cleanText(input.offer, 240), canal: cleanText(input.channel, 80),
@@ -373,7 +380,18 @@ export type CommercialMediaAsset = { id: string; title: string; url: string; kin
 
 /** Médias du kit marketing disponibles pour les associer au brouillon de campagne. */
 export async function listCommercialMediaAssets(): Promise<CommercialMediaAsset[]> {
-  await requireAdmin("marketing", "write");
+  let sellerId: string | null = null;
+  try { await requireAdmin("marketing", "write"); }
+  catch (adminError) { const reseller = await getReseller(); if (!reseller) throw adminError; sellerId = reseller.id; }
+  if (sellerId) {
+    const rows = await prisma.setting.findMany({ where: { key: { startsWith: `seller_commercial_asset_${sellerId}_` } }, orderBy: { key: "desc" }, take: 80 });
+    return rows.flatMap((row) => {
+      try {
+        const asset = JSON.parse(row.value) as CommercialMediaAsset;
+        return asset.id && asset.title && /^https:\/\//.test(asset.url) && (asset.kind === "image" || asset.kind === "video") ? [asset] : [];
+      } catch { return []; }
+    }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
   const rows = await prisma.marketingAsset.findMany({ orderBy: { createdAt: "desc" }, take: 80, select: { id: true, title: true, fileUrl: true, category: true, createdAt: true } });
   return rows.flatMap((row) => {
     const kind = /vidéo|video/i.test(`${row.category} ${row.fileUrl}`) ? "video" : /\.(mp4|mov|webm)(?:\?|$)/i.test(row.fileUrl) ? "video" : "image";
