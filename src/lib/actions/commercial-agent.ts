@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/actions/auth-guard";
 import { generateContent, geminiConfigured } from "@/lib/ai/gemini";
 
-export type CommercialAgentMode = "diagnostic" | "audience" | "products" | "resellers";
+export type CommercialAgentMode = "diagnostic" | "audience" | "market_study" | "products" | "resellers";
 export type CommercialAgentInput = { mode: CommercialAgentMode; objective: string; city?: string; category?: string };
 export type CommercialAgentResult = {
   title: string;
@@ -18,6 +18,7 @@ export type CommercialAgentResult = {
 const modeNames: Record<CommercialAgentMode, string> = {
   diagnostic: "Diagnostic commercial",
   audience: "Profil de marché",
+  market_study: "Étude de marché IA",
   products: "Conseil catalogue",
   resellers: "Développement du réseau revendeur",
 };
@@ -37,12 +38,13 @@ function fallback(mode: CommercialAgentMode, input: CommercialAgentInput, facts:
   const nOrders = facts.find((f) => f.label === "Commandes sur 90 jours")?.value ?? "0";
   if (mode === "resellers") return { title: modeNames[mode], summary: `L’état actuel du réseau${cityLabel} est présenté ci-dessous. Utilisez ces indicateurs pour prioriser une campagne de recrutement validée par l’équipe.`, recommendations: ["Commencer par les zones où le réseau actif est le moins représenté.", "Présenter le modèle de rémunération et les conditions de démarrage avant l’inscription.", "Faire relire les messages et qualifier chaque candidature par un responsable."], facts, source: "Données agrégées du réseau JAMAAL", aiUsed: false };
   if (mode === "audience") return { title: modeNames[mode], summary: `Aperçu de marché${cityLabel}. Le volume de clients affiché est statistique : aucune identité ni coordonnée n’est incluse dans cette analyse.`, recommendations: ["Affiner ce profil avec une zone, une catégorie et un objectif commercial mesurable.", "Les données actuelles ne prouvent pas le consentement à recevoir des offres : aucune liste de contacts ne peut être constituée pour un envoi.", "Tester le positionnement sur une petite campagne après validation humaine et mise en place d’un registre de consentement."], facts, source: "Données agrégées JAMAAL — 90 derniers jours", aiUsed: false };
+  if (mode === "market_study") return { title: modeNames[mode], summary: `Étude interne${cityLabel} fondée sur les commandes, les préférences déclarées et le catalogue disponible. Elle décrit les signaux observés chez JAMAAL ; elle ne mesure pas l’ensemble du marché ni les concurrents.`, recommendations: ["Comparer les produits les plus achetés avec les préférences parfum déclarées avant de choisir une mise en avant.", "Vérifier prix et stock du catalogue correspondant, puis bâtir une offre test autour de références réellement disponibles.", "Tester le message et l’offre sur une période courte ; comparer les commandes et le chiffre d’affaires avec les 90 jours précédents.", "Traiter la taille de la base JAMAAL comme un indicateur interne et recueillir des sources externes avant toute estimation du marché total."], facts, source: "Données agrégées JAMAAL et catalogue — 90 derniers jours", aiUsed: false };
   return { title: modeNames[mode], summary: `JAMAAL a enregistré ${nOrders} commandes sur les 90 derniers jours. Voici les indicateurs du catalogue et des ventes pour préparer les prochaines actions.`, recommendations: ["Mettre en avant les produits disponibles et vérifier les stocks avant toute promotion.", "Comparer chaque semaine le volume et le chiffre d’affaires pour repérer les tendances.", "Choisir une action commerciale, puis mesurer les commandes et le panier moyen après la campagne."], facts, source: "Données agrégées JAMAAL — 90 derniers jours", aiUsed: false };
 }
 
 export async function runCommercialAgent(raw: CommercialAgentInput): Promise<CommercialAgentResult> {
   await requireAdmin("marketing", "read");
-  const mode: CommercialAgentMode = ["diagnostic", "audience", "products", "resellers"].includes(raw.mode) ? raw.mode : "diagnostic";
+  const mode: CommercialAgentMode = ["diagnostic", "audience", "market_study", "products", "resellers"].includes(raw.mode) ? raw.mode : "diagnostic";
   const objective = cleanText(raw.objective, 600);
   const city = cleanText(raw.city, 80);
   const category = cleanText(raw.category, 80);
@@ -92,11 +94,17 @@ export async function runCommercialAgent(raw: CommercialAgentInput): Promise<Com
   if (mode === "diagnostic") facts.push(...productRows.slice(0, 5).map((row) => ({ label: `Produit le plus vendu : ${row.productName}`, value: `${row._sum.quantity ?? 0} unités` })));
   if (mode === "resellers") facts.push(...consultantRows.slice(0, 8).map((row) => ({ label: row.city || "Zone non renseignée", value: `${row._count._all} revendeurs actifs` })));
   if (mode === "resellers") facts.push(...applicationsByStatus.map((row) => ({ label: `Candidatures ${row.status.toLocaleLowerCase("fr")}`, value: String(row._count._all) })));
-  if (mode === "audience") {
+  if (mode === "audience" || mode === "market_study") {
     facts.push(...productRows.slice(0, 5).map((row) => ({ label: `Achat client observé : ${row.productName}`, value: `${row._sum.quantity ?? 0} unités sur 90 jours` })));
     facts.push({ label: "Profils Parfum ADN analysés", value: String(profilesWithPreferences) });
     facts.push(...popularPreferences.map(([label, count]) => ({ label: `Préférence parfum déclarée : ${label}`, value: `${count} mention${count > 1 ? "s" : ""}` })));
     facts.push({ label: "Contacts autorisés à démarcher", value: "Non calculable : consentement marketing explicite non structuré" });
+    if (mode === "market_study") {
+      facts.push({ label: "Références en stock correspondant au filtre", value: String(products.length) });
+      const prices = products.map((product) => product.publicPrice ?? product.regularPrice).filter((price): price is number => typeof price === "number" && price > 0);
+      if (prices.length) facts.push({ label: "Fourchette de prix du catalogue correspondant", value: `${Math.min(...prices).toLocaleString("fr-FR")}–${Math.max(...prices).toLocaleString("fr-FR")} FCFA` });
+      facts.push({ label: "Portée de l’étude", value: "Données JAMAAL uniquement · 90 jours · pas de données concurrentielles" });
+    }
   }
 
   const productContext = products.slice(0, 20).map((p) => ({ nom: p.name, categorie: p.category, famille: p.family, prix: p.publicPrice ?? p.regularPrice, stock: p.stock, description: p.shortDescription, notes: [...p.topNotes, ...p.heartNotes, ...p.baseNotes].slice(0, 8) }));
@@ -105,8 +113,8 @@ export async function runCommercialAgent(raw: CommercialAgentInput): Promise<Com
 
   try {
     const response = await generateContent({
-      system: "Tu es un agent commercial et marketing de JAMAAL au Sénégal. Tu aides l'équipe à décider, sans inventer de faits. Les données fournies sont agrégées et ne contiennent pas de coordonnées personnelles. N'infère jamais âge, sexe, niveau scolaire, religion, origine ou situation sociale. N'identifie personne, ne proposes pas de collecte illicite ni d'envoi sans consentement explicite. Sépare faits et recommandations, formule en français clair et avec des actions concrètes. Réponds en JSON strict avec summary (string) et recommendations (tableau de 3 à 6 strings). Pour les conseils produits, ne cite que les produits fournis et leurs faits présents.",
-      contents: [{ role: "user", parts: [{ text: JSON.stringify({ mission: modeNames[mode], objectif: objective, zone: city || "Sénégal", catégorie: category || "toutes", indicateurs: facts, produits: mode === "products" ? productContext : undefined }) }] }],
+      system: "Tu es un agent commercial et marketing de JAMAAL au Sénégal. Tu aides l'équipe à décider, sans inventer de faits. Les données fournies sont agrégées et ne contiennent pas de coordonnées personnelles. N'infère jamais âge, sexe, niveau scolaire, religion, origine ou situation sociale. N'identifie personne, ne proposes pas de collecte illicite ni d'envoi sans consentement explicite. Sépare faits et recommandations, formule en français clair et avec des actions concrètes. Réponds en JSON strict avec summary (string) et recommendations (tableau de 3 à 6 strings). Pour une étude de marché, analyse uniquement les signaux internes fournis, distingue observation et hypothèse, propose des tests mesurables, et précise que les concurrents / le marché total ne sont pas couverts s'ils ne sont pas présents dans les données. Pour les conseils produits, ne cite que les produits fournis et leurs faits présents.",
+      contents: [{ role: "user", parts: [{ text: JSON.stringify({ mission: modeNames[mode], objectif: objective, zone: city || "Sénégal", catégorie: category || "toutes", indicateurs: facts, produits: mode === "products" || mode === "market_study" ? productContext : undefined }) }] }],
       temperature: 0.25, maxOutputTokens: 900, timeoutMs: 18000, thinking: "minimal", json: true,
     });
     const rawText = response.parts.map((p) => "text" in p ? p.text : "").join("");
