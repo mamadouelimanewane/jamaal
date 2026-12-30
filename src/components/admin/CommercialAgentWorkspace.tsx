@@ -4,8 +4,9 @@ import { useState, useTransition } from "react";
 import Link from "next/link";
 import { CommercialWritingStudio } from "@/components/admin/CommercialWritingStudio";
 import { CommercialMediaStudio } from "@/components/admin/CommercialMediaStudio";
+import { CommercialCampaignReports } from "@/components/admin/CommercialCampaignReports";
 import { BarChart3, Bot, BriefcaseBusiness, MapPin, PackageSearch, Save, ShieldCheck, Sparkles, UsersRound } from "lucide-react";
-import { listInternalCommercialContacts, prepareCommercialCampaign, runCommercialAgent, saveCommercialProfile, type CommercialAgentMode, type CommercialAgentResult, type CommercialProfile, type InternalCommercialContact } from "@/lib/actions/commercial-agent";
+import { listInternalCommercialContacts, prepareCommercialCampaign, runCommercialAgent, saveCommercialProfile, type CommercialAgentMode, type CommercialAgentResult, type CommercialCampaignListItem, type CommercialProfile, type InternalCommercialContact } from "@/lib/actions/commercial-agent";
 
 const modes: { id: CommercialAgentMode; title: string; description: string; icon: typeof BarChart3 }[] = [
   { id: "diagnostic", title: "Diagnostic commercial", description: "Ventes, tendances et actions prioritaires", icon: BarChart3 },
@@ -15,7 +16,7 @@ const modes: { id: CommercialAgentMode; title: string; description: string; icon
   { id: "resellers", title: "Développer le réseau", description: "Repérer les zones prioritaires pour recruter", icon: BriefcaseBusiness },
 ];
 
-export function CommercialAgentWorkspace({ initialProfiles, canSaveProfiles, canViewClients, canViewNetwork, geminiReady }: { initialProfiles: CommercialProfile[]; canSaveProfiles: boolean; canViewClients: boolean; canViewNetwork: boolean; geminiReady: boolean }) {
+export function CommercialAgentWorkspace({ initialProfiles, campaigns, canSaveProfiles, canViewClients, canViewNetwork, geminiReady }: { initialProfiles: CommercialProfile[]; campaigns: CommercialCampaignListItem[]; canSaveProfiles: boolean; canViewClients: boolean; canViewNetwork: boolean; geminiReady: boolean }) {
   const [mode, setMode] = useState<CommercialAgentMode>("diagnostic");
   const [objective, setObjective] = useState("");
   const [city, setCity] = useState("");
@@ -71,7 +72,7 @@ export function CommercialAgentWorkspace({ initialProfiles, canSaveProfiles, can
     <header>
       <div className="flex items-center gap-3"><span className="rounded-2xl bg-emerald-700 p-3 text-white"><Bot size={24} /></span><div><p className="text-xs font-semibold uppercase tracking-[.2em] text-emerald-800">JAMAAL · Pôle commercial</p><h1 className="font-serif-display text-2xl font-semibold text-navy sm:text-3xl">Agents IA commerciaux</h1></div></div>
       <p className="mt-3 max-w-3xl text-sm leading-6 text-navy/70">L’étude de marché IA analyse les commandes, les préférences parfum déclarées, l’activité revendeur et le catalogue JAMAAL. Elle propose des actions testables à partir des signaux internes disponibles.</p>
-      <Link href="/admin/agent-commercial/influenceurs" className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-xl border border-emerald-800 bg-white px-3.5 text-sm font-semibold text-emerald-900 transition hover:bg-emerald-50"><UsersRound size={16} />Veille influenceurs & communautés</Link>
+      <Link href="/admin/agent-commercial/influenceurs" className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-xl border border-emerald-800 bg-white px-3.5 text-sm font-semibold text-emerald-900 transition hover:bg-emerald-50"><UsersRound size={16} />Veille sociale & opportunités</Link>
     </header>
 
     <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" aria-label="Choisir un agent">
@@ -109,6 +110,7 @@ export function CommercialAgentWorkspace({ initialProfiles, canSaveProfiles, can
 
     <CommercialWritingStudio key={workflow ? `${workflow.draft.title}:${workflow.draft.content}` : "initial-draft"} canViewClients={canViewClients} workflowDraft={workflow?.draft ?? null} initialObjective={objective} initialProduct={category} initialCity={city} />
     {canSaveProfiles && <CommercialMediaStudio key={workflow?.visualPrompt || "initial-visual"} geminiReady={geminiReady} initialPrompt={workflow?.visualPrompt ?? ""} initialProduct={category} />}
+    <CommercialCampaignReports campaigns={campaigns} />
 
     <section className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 sm:p-5"><div className="flex gap-3"><ShieldCheck className="mt-0.5 shrink-0 text-emerald-800" size={19} /><div><h2 className="text-sm font-semibold text-navy">Utilisation des données JAMAAL</h2><p className="mt-1 text-xs leading-5 text-navy/70">Les agents analysent les tendances agrégées. Les admins autorisés peuvent ensuite afficher les clients, revendeurs et candidatures correspondants dans JAMAAL ; leurs coordonnées restent dans la plateforme et ne sont pas transmises au modèle IA. Les clients ayant répondu STOP sont exclus de la liste de suivi. Aucun message n’est envoyé automatiquement.</p></div></div></section>
 

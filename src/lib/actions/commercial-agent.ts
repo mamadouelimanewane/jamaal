@@ -269,3 +269,72 @@ export async function prepareCommercialCampaign(input: { mode: CommercialAgentMo
   const visualPrompt = `Visuel vertical pour JAMAAL, campagne au Sénégal${city ? ` à ${city}` : ""}. ${category ? `Mettre en scène ${category} ` : "Mettre en scène un parfum ou un soin générique "}dans une composition élégante, lumière naturelle, identité chaleureuse et raffinée. Intention : ${objective || analysis.summary}. Sans texte lisible, sans logo inventé ni emballage de marque reproduit.`.slice(0, 1100);
   return { analysis, draft, visualPrompt };
 }
+
+export type CommercialCampaignListItem = { id: string; title: string; status: string; createdAt: string; sentAt: string | null; total: number; sent: number; failed: number };
+export type CommercialCampaignReport = {
+  campaign: CommercialCampaignListItem;
+  period: { start: string; end: string };
+  messages: { sent: number; delivered: number; read: number; failed: number; simulated: number };
+  context: { orders: number; revenue: number; visitsByChannel: { channel: string; visits: number }[] };
+  summary: string;
+  recommendations: string[];
+  aiUsed: boolean;
+};
+
+/** Historique des campagnes, sans exposer les destinataires. */
+export async function listCommercialCampaigns(): Promise<CommercialCampaignListItem[]> {
+  await requireAdmin("marketing", "read");
+  const rows = await prisma.whatsAppCampaign.findMany({ orderBy: { createdAt: "desc" }, take: 60, select: { id: true, title: true, status: true, createdAt: true, sentAt: true, total: true, sent: true, failed: true } });
+  return rows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString(), sentAt: row.sentAt?.toISOString() ?? null }));
+}
+
+/** Bilan d'une campagne WhatsApp et recommandations basées sur ses résultats observés. */
+export async function getCommercialCampaignReport(id: string): Promise<CommercialCampaignReport> {
+  await requireAdmin("marketing", "read");
+  const safeId = cleanText(id, 80);
+  const row = await prisma.whatsAppCampaign.findUnique({ where: { id: safeId }, select: { id: true, title: true, status: true, createdAt: true, sentAt: true, total: true, sent: true, failed: true } });
+  if (!row) throw new Error("Cette campagne n’existe plus.");
+  const [messageCounts, messageWindow] = await Promise.all([
+    prisma.whatsAppMessage.groupBy({ by: ["status"], where: { campaignId: safeId, direction: "OUT" }, _count: { _all: true } }),
+    prisma.whatsAppMessage.aggregate({ where: { campaignId: safeId, direction: "OUT" }, _min: { createdAt: true }, _max: { createdAt: true } }),
+  ]);
+  const count = (status: string) => messageCounts.find((item) => item.status === status)?._count._all ?? 0;
+  const start = messageWindow._min.createdAt ?? row.createdAt;
+  const end = messageWindow._max.createdAt ?? row.sentAt ?? new Date();
+  const [orders, visits] = await Promise.all([
+    prisma.order.aggregate({ where: { createdAt: { gte: start, lte: end }, status: { not: "ANNULEE" } }, _count: { _all: true }, _sum: { total: true } }),
+    prisma.shopEvent.groupBy({ by: ["source"], where: { kind: "visite", createdAt: { gte: start, lte: end }, source: { in: ["facebook", "instagram", "tiktok", "whatsapp", "snapchat"] } }, _count: { _all: true } }),
+  ]);
+  const messages = { sent: row.sent, delivered: count("LIVRE"), read: count("LU"), failed: row.failed || count("ECHEC"), simulated: count("SIMULE") };
+  const context = { orders: orders._count._all, revenue: orders._sum.total ?? 0, visitsByChannel: visits.map((item) => ({ channel: item.source ?? "autre", visits: item._count._all })) };
+  const campaign: CommercialCampaignListItem = { ...row, createdAt: row.createdAt.toISOString(), sentAt: row.sentAt?.toISOString() ?? null };
+  const fallbackSummary = `${messages.sent} message(s) comptabilisé(s), ${messages.delivered} livré(s), ${messages.read} lu(s) et ${messages.failed} en échec. Sur la même période, JAMAAL a enregistré ${context.orders} commande(s) pour ${context.revenue.toLocaleString("fr-FR")} FCFA. Ces ventes et visites sont des indicateurs de période, pas une attribution à cette campagne.`;
+  const fallbackRecommendations = [
+    messages.failed > 0 ? `Examiner les ${messages.failed} échec(s) dans le journal WhatsApp avant toute relance.` : "Vérifier la qualité des livraisons dans le journal WhatsApp.",
+    messages.sent > 0 && messages.read / messages.sent < 0.25 ? "Tester un objet, un premier message ou un horaire différent sur une petite audience autorisée." : "Conserver le message qui a obtenu des lectures, puis tester une variante sur un petit groupe autorisé.",
+    "Comparer les commandes et visites avec une période de référence de même durée avant de conclure à un effet de campagne.",
+    "Pour mesurer les ventes attribuées, utiliser un lien de campagne traçable ou un code dédié dans la prochaine campagne.",
+  ];
+  let summary = fallbackSummary;
+  let recommendations = fallbackRecommendations;
+  let aiUsed = false;
+  if (geminiConfigured()) {
+    try {
+      const response = await generateContent({
+        system: "Tu es l'analyste marketing JAMAAL. Fais un bilan prudent à partir des seuls chiffres agrégés fournis. Ne présente pas les commandes ou visites de la période comme causées par la campagne : aucune attribution individuelle n'est fournie. N'invente aucun benchmark. Donne une synthèse et 3 à 5 recommandations concrètes, mesurables et respectueuses du consentement. Réponds en JSON strict : {summary:string,recommendations:string[]}.",
+        contents: [{ role: "user", parts: [{ text: JSON.stringify({ titreCampagne: row.title, statut: row.status, période: { début: start.toISOString(), fin: end.toISOString() }, messages, indicateursAgrégésSurLaPériode: context }) }] }],
+        temperature: 0.2, maxOutputTokens: 800, timeoutMs: 18000, thinking: "minimal", json: true,
+      });
+      const parsed = JSON.parse(response.parts.map((part) => "text" in part ? part.text : "").join("")) as { summary?: unknown; recommendations?: unknown };
+      if (typeof parsed.summary === "string" && parsed.summary.trim()) summary = parsed.summary.trim().slice(0, 1600);
+      if (Array.isArray(parsed.recommendations)) {
+        const proposed = parsed.recommendations.filter((item): item is string => typeof item === "string" && !!item.trim()).slice(0, 5).map((item) => item.trim().slice(0, 400));
+        if (proposed.length) recommendations = proposed;
+      }
+      aiUsed = true;
+    } catch (error) {
+      console.warn("[agent-commercial] Bilan IA indisponible, recommandations de secours utilisées", error instanceof Error ? error.message : "erreur inconnue");
+    }
+  }
+  return { campaign, period: { start: start.toISOString(), end: end.toISOString() }, messages, context, summary, recommendations, aiUsed };
+}
