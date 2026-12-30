@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { CommercialWritingStudio } from "@/components/admin/CommercialWritingStudio";
-import { CommercialMediaStudio } from "@/components/admin/CommercialMediaStudio";
+import { CommercialCampaignEditor } from "@/components/admin/CommercialCampaignEditor";
 import { CommercialCampaignReports } from "@/components/admin/CommercialCampaignReports";
 import { BarChart3, Bot, BriefcaseBusiness, MapPin, PackageSearch, Save, ShieldCheck, Sparkles, UsersRound } from "lucide-react";
 import { listInternalCommercialContacts, prepareCommercialCampaign, runCommercialAgent, saveCommercialProfile, type CommercialAgentMode, type CommercialAgentResult, type CommercialCampaignListItem, type CommercialProfile, type InternalCommercialContact } from "@/lib/actions/commercial-agent";
@@ -45,7 +45,7 @@ export function CommercialAgentWorkspace({ initialProfiles, campaigns, canSavePr
         const prepared = await prepareCommercialCampaign({ mode, objective, city, category });
         setResult(prepared.analysis);
         setWorkflow({ draft: prepared.draft, visualPrompt: prepared.visualPrompt });
-        window.setTimeout(() => document.getElementById("atelier-redaction")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+        window.setTimeout(() => document.getElementById("editeur-campagne")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
       } catch (cause) { setError(cause instanceof Error ? cause.message : "Le parcours de campagne n’a pas pu être préparé."); }
     });
   }
@@ -108,8 +108,8 @@ export function CommercialAgentWorkspace({ initialProfiles, campaigns, canSavePr
       </div>
     </section>
 
-    <CommercialWritingStudio key={workflow ? `${workflow.draft.title}:${workflow.draft.content}` : "initial-draft"} canViewClients={canViewClients} workflowDraft={workflow?.draft ?? null} initialObjective={objective} initialProduct={category} initialCity={city} />
-    {canSaveProfiles && <CommercialMediaStudio key={workflow?.visualPrompt || "initial-visual"} geminiReady={geminiReady} initialPrompt={workflow?.visualPrompt ?? ""} initialProduct={category} />}
+    <CommercialCampaignEditor key={workflow ? `${workflow.draft.title}:${workflow.draft.content}:${workflow.visualPrompt}` : "initial-campaign-editor"} initialDraft={workflow?.draft ?? null} initialPrompt={workflow?.visualPrompt ?? ""} objective={objective} city={city} product={category} geminiReady={geminiReady} canManageMedia={canSaveProfiles} />
+    <details className="rounded-2xl border border-line bg-white p-4 sm:p-5"><summary className="cursor-pointer text-sm font-semibold text-navy">Autres supports : courriers, prospectus et argumentaires</summary><div className="mt-4"><CommercialWritingStudio canViewClients={canViewClients} workflowDraft={null} initialObjective={objective} initialProduct={category} initialCity={city} /></div></details>
     <CommercialCampaignReports campaigns={campaigns} />
 
     <section className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 sm:p-5"><div className="flex gap-3"><ShieldCheck className="mt-0.5 shrink-0 text-emerald-800" size={19} /><div><h2 className="text-sm font-semibold text-navy">Utilisation des données JAMAAL</h2><p className="mt-1 text-xs leading-5 text-navy/70">Les agents analysent les tendances agrégées. Les admins autorisés peuvent ensuite afficher les clients, revendeurs et candidatures correspondants dans JAMAAL ; leurs coordonnées restent dans la plateforme et ne sont pas transmises au modèle IA. Les clients ayant répondu STOP sont exclus de la liste de suivi. Aucun message n’est envoyé automatiquement.</p></div></div></section>

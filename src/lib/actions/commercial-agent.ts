@@ -338,3 +338,16 @@ export async function getCommercialCampaignReport(id: string): Promise<Commercia
   }
   return { campaign, period: { start: start.toISOString(), end: end.toISOString() }, messages, context, summary, recommendations, aiUsed };
 }
+
+export type CommercialMediaAsset = { id: string; title: string; url: string; kind: "image" | "video"; createdAt: string };
+
+/** Médias du kit marketing disponibles pour les associer au brouillon de campagne. */
+export async function listCommercialMediaAssets(): Promise<CommercialMediaAsset[]> {
+  await requireAdmin("marketing", "write");
+  const rows = await prisma.marketingAsset.findMany({ orderBy: { createdAt: "desc" }, take: 80, select: { id: true, title: true, fileUrl: true, category: true, createdAt: true } });
+  return rows.flatMap((row) => {
+    const kind = /vidéo|video/i.test(`${row.category} ${row.fileUrl}`) ? "video" : /\.(mp4|mov|webm)(?:\?|$)/i.test(row.fileUrl) ? "video" : "image";
+    if (!/^https:\/\//i.test(row.fileUrl)) return [];
+    return [{ id: row.id, title: row.title, url: row.fileUrl, kind, createdAt: row.createdAt.toISOString() }];
+  });
+}
