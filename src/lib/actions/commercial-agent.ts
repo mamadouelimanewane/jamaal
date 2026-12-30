@@ -48,26 +48,56 @@ export async function runCommercialAgent(raw: CommercialAgentInput): Promise<Com
   const category = cleanText(raw.category, 80);
   const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
 
-  const [orders, revenue, productRows, consultantRows, totalCustomers, products] = await Promise.all([
-    prisma.order.count({ where: { createdAt: { gte: since }, status: { not: "ANNULEE" } } }),
-    prisma.order.aggregate({ where: { createdAt: { gte: since }, status: { not: "ANNULEE" } }, _sum: { total: true } }),
-    prisma.orderItem.groupBy({ by: ["productName"], where: { order: { createdAt: { gte: since }, status: { not: "ANNULEE" } } }, _sum: { quantity: true, price: true }, orderBy: { _sum: { quantity: "desc" } }, take: 8 }),
+  const orderCityWhere = city ? { address: { contains: city, mode: "insensitive" as const } } : {};
+  const applicationCityWhere = city ? { city: { contains: city, mode: "insensitive" as const } } : {};
+  const customerCityWhere = city ? { address: { contains: city, mode: "insensitive" as const } } : {};
+  const [orders, revenue, productRows, consultantRows, totalCustomers, activeCustomers90, applicationsByStatus, recentApplications, scentRows, products] = await Promise.all([
+    prisma.order.count({ where: { ...orderCityWhere, createdAt: { gte: since }, status: { not: "ANNULEE" } } }),
+    prisma.order.aggregate({ where: { ...orderCityWhere, createdAt: { gte: since }, status: { not: "ANNULEE" } }, _sum: { total: true } }),
+    prisma.orderItem.groupBy({ by: ["productName"], where: { order: { ...orderCityWhere, createdAt: { gte: since }, status: { not: "ANNULEE" } } }, _sum: { quantity: true, price: true }, orderBy: { _sum: { quantity: "desc" } }, take: 8 }),
     prisma.consultant.groupBy({ by: ["city"], where: { active: true, archivedAt: null }, _count: { _all: true }, orderBy: { _count: { city: "desc" } }, take: 40 }),
-    prisma.customer.count(),
+    prisma.customer.count({ where: customerCityWhere }),
+    prisma.customer.count({ where: { ...customerCityWhere, orders: { some: { createdAt: { gte: since }, status: { not: "ANNULEE" } } } } }),
+    prisma.consultantApplication.groupBy({ by: ["status"], where: applicationCityWhere, _count: { _all: true } }),
+    prisma.consultantApplication.count({ where: { ...applicationCityWhere, createdAt: { gte: since } } }),
+    prisma.customer.findMany({ where: customerCityWhere, select: { scentProfile: true } }),
     prisma.product.findMany({ where: { stock: { gt: 0 }, ...(category ? { category: { contains: category, mode: "insensitive" } } : {}) }, select: { name: true, category: true, family: true, regularPrice: true, publicPrice: true, stock: true, shortDescription: true, topNotes: true, heartNotes: true, baseNotes: true }, orderBy: { stock: "desc" }, take: 60 }),
   ]);
 
   const consultantCount = consultantRows.reduce((sum, row) => sum + row._count._all, 0);
   const selectedCity = city ? consultantRows.find((row) => row.city.toLocaleLowerCase("fr") === city.toLocaleLowerCase("fr")) : null;
+  const preferenceCounts = new Map<string, number>();
+  let profilesWithPreferences = 0;
+  for (const row of scentRows) {
+    if (!row.scentProfile || typeof row.scentProfile !== "object" || Array.isArray(row.scentProfile)) continue;
+    const profile = row.scentProfile as { families?: unknown; notes?: unknown };
+    const values = [...(Array.isArray(profile.families) ? profile.families : []), ...(Array.isArray(profile.notes) ? profile.notes : [])];
+    if (values.length) profilesWithPreferences++;
+    for (const value of values) {
+      if (typeof value !== "string") continue;
+      const label = value.trim().slice(0, 60);
+      if (label) preferenceCounts.set(label, (preferenceCounts.get(label) ?? 0) + 1);
+    }
+  }
+  const popularPreferences = [...preferenceCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
   const facts: CommercialAgentResult["facts"] = [
     { label: "Commandes sur 90 jours", value: String(orders) },
     { label: "Chiffre d’affaires sur 90 jours", value: `${(revenue._sum.total ?? 0).toLocaleString("fr-FR")} FCFA` },
-    { label: "Clients dans la base (statistique)", value: String(totalCustomers) },
+    { label: city ? `Clients avec adresse mentionnant ${city}` : "Clients dans la base (statistique)", value: String(totalCustomers) },
+    { label: "Clients ayant acheté sur 90 jours", value: String(activeCustomers90) },
+    { label: "Clients sans commande sur 90 jours", value: String(Math.max(0, totalCustomers - activeCustomers90)) },
     { label: city ? `Revendeurs actifs à ${city}` : "Revendeurs actifs", value: String(selectedCity?._count._all ?? (city ? 0 : consultantCount)) },
+    { label: "Candidatures revendeur reçues sur 90 jours", value: String(recentApplications) },
   ];
   if (mode === "diagnostic") facts.push(...productRows.slice(0, 5).map((row) => ({ label: `Produit le plus vendu : ${row.productName}`, value: `${row._sum.quantity ?? 0} unités` })));
   if (mode === "resellers") facts.push(...consultantRows.slice(0, 8).map((row) => ({ label: row.city || "Zone non renseignée", value: `${row._count._all} revendeurs actifs` })));
-  if (mode === "audience") facts.push({ label: "Contacts autorisés à démarcher", value: "Non calculable : consentement marketing explicite non structuré" });
+  if (mode === "resellers") facts.push(...applicationsByStatus.map((row) => ({ label: `Candidatures ${row.status.toLocaleLowerCase("fr")}`, value: String(row._count._all) })));
+  if (mode === "audience") {
+    facts.push(...productRows.slice(0, 5).map((row) => ({ label: `Achat client observé : ${row.productName}`, value: `${row._sum.quantity ?? 0} unités sur 90 jours` })));
+    facts.push({ label: "Profils Parfum ADN analysés", value: String(profilesWithPreferences) });
+    facts.push(...popularPreferences.map(([label, count]) => ({ label: `Préférence parfum déclarée : ${label}`, value: `${count} mention${count > 1 ? "s" : ""}` })));
+    facts.push({ label: "Contacts autorisés à démarcher", value: "Non calculable : consentement marketing explicite non structuré" });
+  }
 
   const productContext = products.slice(0, 20).map((p) => ({ nom: p.name, categorie: p.category, famille: p.family, prix: p.publicPrice ?? p.regularPrice, stock: p.stock, description: p.shortDescription, notes: [...p.topNotes, ...p.heartNotes, ...p.baseNotes].slice(0, 8) }));
   const baseline = fallback(mode, { mode, objective, city, category }, facts, products.map((p) => ({ name: p.name, category: p.category, family: p.family, price: p.publicPrice ?? p.regularPrice, stock: p.stock })));

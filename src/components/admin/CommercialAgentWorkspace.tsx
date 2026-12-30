@@ -44,7 +44,7 @@ export function CommercialAgentWorkspace({ initialProfiles, canSaveProfiles }: {
   return <div className="mx-auto max-w-6xl space-y-6">
     <header>
       <div className="flex items-center gap-3"><span className="rounded-2xl bg-emerald-700 p-3 text-white"><Bot size={24} /></span><div><p className="text-xs font-semibold uppercase tracking-[.2em] text-emerald-800">JAMAAL · Pôle commercial</p><h1 className="font-serif-display text-2xl font-semibold text-navy sm:text-3xl">Agents IA commerciaux</h1></div></div>
-      <p className="mt-3 max-w-3xl text-sm leading-6 text-navy/70">Analysez l’activité, préparez des profils de marché, obtenez des conseils issus du catalogue et priorisez le recrutement de revendeurs.</p>
+      <p className="mt-3 max-w-3xl text-sm leading-6 text-navy/70">Les agents croisent les achats et préférences parfum déclarées des clients, l’activité du réseau revendeur et le statut des candidatures. Ils affichent des tendances agrégées pour préparer vos actions commerciales.</p>
       <Link href="/admin/agent-commercial/influenceurs" className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-xl border border-emerald-800 bg-white px-3.5 text-sm font-semibold text-emerald-900 transition hover:bg-emerald-50"><UsersRound size={16} />Veille influenceurs & communautés</Link>
     </header>
 
