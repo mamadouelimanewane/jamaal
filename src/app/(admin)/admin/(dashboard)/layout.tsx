@@ -2,7 +2,7 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { stopViewAsReseller } from "@/lib/actions/view-as";
 import { redirect } from "next/navigation";
-import { BadgePercent, BookOpen, BriefcaseBusiness, Calculator,
+import { BadgePercent, BriefcaseBusiness, Calculator,
   ShieldCheck,
   LayoutDashboard,
   Package,
@@ -126,6 +126,7 @@ const adminGroups = [
       { href: "/admin/messages", label: "Messages de contact", icon: Mail },
       { href: "/admin/annonces", label: "Annonces aux consultants", icon: Megaphone },
       { href: "/admin/facebook", label: "Facebook et Instagram", icon: FacebookIcon },
+      { href: "/admin/agent-commercial/influenceurs", label: "Veille influenceurs", icon: UsersRound },
       { href: "/admin/whatsapp/conversations", label: "Messagerie WhatsApp JAMAAL", icon: Mail },
       { href: "/admin/whatsapp/campagnes", label: "Campagnes WhatsApp", icon: Megaphone },
       { href: "/admin/whatsapp", label: "Centre & Modèles WhatsApp", icon: Share2 },
