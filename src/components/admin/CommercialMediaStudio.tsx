@@ -23,7 +23,11 @@ export function CommercialMediaStudio({ geminiReady }: { geminiReady: boolean })
   function generate() {
     setError(""); setAsset(null);
     startTransition(async () => {
-      try { setAsset(await generateCommercialVisual({ kind, prompt, product, aspectRatio, duration })); }
+      try {
+        const result = await generateCommercialVisual({ kind, prompt, product, aspectRatio, duration });
+        if (!result.ok) { setError(result.error); return; }
+        setAsset(result.asset);
+      }
       catch (cause) { setError(cause instanceof Error ? cause.message : "Le média n’a pas pu être généré."); }
     });
   }
