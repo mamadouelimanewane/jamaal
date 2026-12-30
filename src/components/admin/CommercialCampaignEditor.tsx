@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import Image from "next/image";
 import { Check, ClipboardCopy, Download, Expand, ExternalLink, FileUp, FolderOpen, ImagePlus, Minimize2, Sparkles, Trash2, Video } from "lucide-react";
 import { draftCommercialMaterial, listCommercialMediaAssets, prepareCommercialCampaign, refineCommercialVisualBrief, type CommercialDraftType, type CommercialMediaAsset } from "@/lib/actions/commercial-agent";
@@ -36,6 +36,7 @@ export function CommercialCampaignEditor({ initialDraft, initialPrompt, objectiv
   const [copied, setCopied] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [pending, startTransition] = useTransition();
+  const publicationTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   function createCompleteSupport() {
     setError(""); setNotice(""); setCampaignInsight("");
@@ -136,7 +137,13 @@ export function CommercialCampaignEditor({ initialDraft, initialPrompt, objectiv
       const copied = document.execCommand("copy");
       document.body.removeChild(textarea);
       if (copied) { setCopied(true); setNotice("Texte copié. Le support sélectionné reste dans l’éditeur."); window.setTimeout(() => setCopied(false), 1800); }
-      else setError("La copie a été refusée par le navigateur. Sélectionnez le texte dans l’éditeur et copiez-le manuellement.");
+      else {
+        const editor = publicationTextareaRef.current;
+        editor?.focus();
+        editor?.select();
+        setError("");
+        setNotice("La copie automatique est bloquée par le navigateur. Le texte de publication est sélectionné : appuyez sur Ctrl+C (ou ⌘C sur Mac), puis collez-le dans Facebook/Instagram.");
+      }
     }
   }
 
@@ -216,7 +223,7 @@ export function CommercialCampaignEditor({ initialDraft, initialPrompt, objectiv
     <div className="mt-5 grid gap-5 xl:grid-cols-2">
       <div className="space-y-3.5">
         <label className="block text-sm font-medium text-navy">Nom de campagne<input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={120} className={field} /></label>
-        <label className="block text-sm font-medium text-navy">Texte de publication<textarea value={text} onChange={(event) => setText(event.target.value)} maxLength={5000} rows={9} placeholder="Le texte généré par la préparation complète apparaîtra ici. Vous pourrez le modifier." className={field} /></label>
+        <label className="block text-sm font-medium text-navy">Texte de publication<textarea ref={publicationTextareaRef} value={text} onChange={(event) => setText(event.target.value)} maxLength={5000} rows={9} placeholder="Le texte généré par la préparation complète apparaîtra ici. Vous pourrez le modifier." className={field} /></label>
         <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs text-navy/55">{aiUsed ? "Texte proposé par l’IA · à relire" : text ? "Texte de campagne · modifiable" : "Aucun texte ajouté"}</span><button type="button" onClick={generateText} disabled={pending} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-emerald-800 px-3 text-xs font-semibold text-emerald-900 disabled:opacity-60"><Sparkles size={14} />Rédiger / renouveler le texte</button></div>
         <div className="rounded-xl border border-line bg-cream/40 p-3">
           <p className="text-xs font-semibold text-navy">Brief du média</p>
