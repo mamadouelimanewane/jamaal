@@ -44,7 +44,18 @@ export function CommercialCampaignEditor({ initialDraft, initialPrompt, objectiv
         const prepared = await prepareCommercialCampaign({ mode: "market_study", objective: campaignObjective, city: campaignCity, category: campaignProduct, audience, offer, channel, tone, draftType: supportType, visualStyle });
         setTitle(prepared.draft.title); setText(prepared.draft.content); setAiUsed(prepared.draft.aiUsed); setPrompt(prepared.visualPrompt);
         setCampaignInsight(`${prepared.analysis.summary}\n\nRecommandations :\n${prepared.analysis.recommendations.map((item, index) => `${index + 1}. ${item}`).join("\n")}`);
-        setNotice("Le texte, l’analyse et le brief visuel ont été préparés dans ce même éditeur.");
+        if (canManageMedia && geminiReady) {
+          const media = await generateCommercialVisual({ kind, prompt: prepared.visualPrompt, product: campaignProduct, aspectRatio, duration });
+          if (!media.ok) {
+            setError(`Le texte et le brief sont prêts. Le média n’a pas pu être généré : ${media.error}`);
+            return;
+          }
+          const selected = { id: `generated-${Date.now()}`, title: media.asset.title, url: media.asset.url, kind: media.asset.kind, createdAt: new Date().toISOString() };
+          setAsset(selected); setAssets((current) => current ? [selected, ...current] : current);
+          setNotice("Campagne complète créée : analyse, texte et média sont réunis dans l’aperçu.");
+        } else {
+          setNotice(canManageMedia ? "L’analyse, le texte et le brief sont prêts. Générez ou choisissez le média dans cet éditeur." : "L’analyse, le texte et le brief sont prêts. L’accès de votre profil ne permet pas de générer ou téléverser un média.");
+        }
       } catch (cause) { setError(cause instanceof Error ? cause.message : "La campagne complète n’a pas pu être créée."); }
     });
   }
